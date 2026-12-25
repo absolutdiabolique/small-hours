@@ -11,6 +11,7 @@
 #include "Materials/MaterialInstanceDynamic.h"
 #include "Engine/Texture2D.h"
 #include "StaticMeshResources.h"
+#include "ProceduralMeshComponent.h"
 
 namespace
 {
@@ -50,7 +51,33 @@ namespace
 	//     south, the Milky Way's band with its clouds and dark rift), and a chance of a star in
 	//     proportion to the texel's share of the sky, so stars are spread evenly however the UVs stretch.
 	//  2. the stars are drawn on top: most a single faint texel, the brightest few with a soft halo.
-	UTexture2D* MakeStarTexture(UStaticMesh* Mesh)
+	// The dome: a unit UV sphere seen from inside, U round the horizon and V from zenith to nadir, so
+	// the star map is a plain equirectangular image. Built here rather than read from an engine mesh:
+	// a cooked build keeps no CPU copy of a static mesh's vertices to read.
+	void BuildSkySphere(TArray<FVector3f>& Pos, TArray<FVector2f>& UV, TArray<uint32>& Tris)
+	{
+		const int32 NLon = 128, NLat = 64;
+		for (int32 J = 0; J <= NLat; ++J)
+		{
+			const float V = float(J) / NLat, Theta = V * PI;
+			for (int32 I = 0; I <= NLon; ++I)
+			{
+				const float U = float(I) / NLon, Phi = U * 2.f * PI;
+				Pos.Add(FVector3f(FMath::Sin(Theta) * FMath::Cos(Phi), FMath::Sin(Theta) * FMath::Sin(Phi), FMath::Cos(Theta)));
+				UV.Add(FVector2f(U, V));
+			}
+		}
+		for (int32 J = 0; J < NLat; ++J)
+		{
+			for (int32 I = 0; I < NLon; ++I)
+			{
+				const uint32 A = J * (NLon + 1) + I, B = A + 1, C = A + NLon + 1, D = C + 1;
+				Tris.Append({A, B, C, B, D, C});    // wound to face inwards
+			}
+		}
+	}
+
+	UTexture2D* MakeStarTexture(const TArray<FVector3f>& Pos, const TArray<FVector2f>& UV, const TArray<uint32>& Tris)
 	{
 		const int32 W = 4096, H = 2048;
 		TArray<uint8> Data;
@@ -58,29 +85,6 @@ namespace
 		for (int32 I = 0; I < W * H; ++I)
 		{
 			Data[I * 4 + 0] = 3; Data[I * 4 + 1] = 1; Data[I * 4 + 2] = 1; Data[I * 4 + 3] = 255;
-		}
-
-		TArray<FVector3f> Pos;
-		TArray<FVector2f> UV;
-		TArray<uint32> Tris;
-		if (Mesh && Mesh->GetRenderData() && Mesh->GetRenderData()->LODResources.Num() > 0)
-		{
-			const FStaticMeshLODResources& LOD = Mesh->GetRenderData()->LODResources[0];
-			const int32 NV = LOD.VertexBuffers.PositionVertexBuffer.GetNumVertices();
-			if (NV > 0 && LOD.VertexBuffers.StaticMeshVertexBuffer.GetNumVertices() == uint32(NV) && LOD.IndexBuffer.GetNumIndices() > 0)
-			{
-				for (int32 I = 0; I < NV; ++I)
-				{
-					Pos.Add(LOD.VertexBuffers.PositionVertexBuffer.VertexPosition(I));
-					UV.Add(LOD.VertexBuffers.StaticMeshVertexBuffer.GetVertexUV(I, 0));
-				}
-				LOD.IndexBuffer.GetCopy(Tris);
-			}
-		}
-		if (Tris.Num() == 0)
-		{
-			UE_LOG(LogTemp, Warning, TEXT("SmallHours: sky mesh has no CPU data, plain sky"));
-			return SHAssets::MakeTexture(W, H, Data, true, TEXT("SHStars"));
 		}
 
 		// The Milky Way: a great circle that climbs to about 45 degrees, brightest towards its core.
@@ -256,7 +260,7 @@ ASHSkyDirector::ASHSkyDirector()
 	Fog->SetVolumetricFogDistance(8000.f);
 	Fog->SetVolumetricFogStartDistance(250.f);   // none inside the car: its coarse cells show on the dash
 
-	Dome = CreateDefaultSubobject<UStaticMeshComponent>(TEXT("Dome"));
+	Dome = CreateDefaultSubobject<UProceduralMeshComponent>(TEXT("Dome"));
 	Dome->SetupAttachment(Root);
 	Dome->SetCollisionEnabled(ECollisionEnabled::NoCollision);
 	Dome->SetCastShadow(false);
@@ -268,15 +272,27 @@ void ASHSkyDirector::BeginPlay()
 	Super::BeginPlay();
 	const float SkyRadius = 1500000.f;   // 15 km, beyond the fog cutoff
 
-	// Dome: the engine sky mesh with a generated star map (dark blue sky, stars) as emissive.
-	if (UStaticMesh* Mesh = SHAssets::SkySphere())
+	// Dome: a sphere with a generated star map (dark blue sky, stars) as emissive.
 	{
-		StarTex = MakeStarTexture(Mesh);
-		Dome->SetStaticMesh(Mesh);
-		const float Radius = FMath::Max(Mesh->GetBounds().SphereRadius, 1.f);
-		Dome->SetWorldScale3D(FVector(SkyRadius * 1.2f / Radius));
+		TArray<FVector3f> Pos;
+		TArray<FVector2f> UV;
+		TArray<uint32> Tris;
+		BuildSkySphere(Pos, UV, Tris);
+		StarTex = MakeStarTexture(Pos, UV, Tris);
+		const float Radius = SkyRadius * 1.2f;
+		TArray<FVector> Verts, Normals;
+		TArray<FVector2D> UV0;
+		TArray<int32> Indices;
+		for (int32 I = 0; I < Pos.Num(); ++I)
+		{
+			Verts.Add(FVector(Pos[I]) * Radius);
+			Normals.Add(-FVector(Pos[I]));
+			UV0.Add(FVector2D(UV[I]));
+		}
+		for (uint32 T : Tris) Indices.Add(int32(T));
+		Dome->CreateMeshSection_LinearColor(0, Verts, Indices, Normals, UV0, TArray<FLinearColor>(), TArray<FProcMeshTangent>(), false);
 		DomeMID = SHAssets::Emissive(this, FLinearColor::White, StarTex);
-		for (int32 I = 0; I < Dome->GetNumMaterials(); ++I) Dome->SetMaterial(I, DomeMID);
+		Dome->SetMaterial(0, DomeMID);
 	}
 
 	// The moon, where the moonlight comes from.

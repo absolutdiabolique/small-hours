@@ -29,9 +29,10 @@ change the road layout (see *Rebuilding the world* below).
 
 ## Running it
 
-To just play, download the packaged Mac app from the repository's **Releases** page (Apple silicon).
-It isn't signed: the first time, right-click it and choose **Open**, or run
-`xattr -dr com.apple.quarantine "Small Hours.app"`.
+To just play, download the packaged Mac app from the repository's **Releases** page (Apple silicon,
+macOS 14 or later). It isn't signed or notarized, so macOS blocks it the first time. Either run
+`xattr -dr com.apple.quarantine "Small Hours.app"` in the folder you unzipped it to, or try to open it,
+then choose **Open Anyway** in System Settings → Privacy & Security.
 
 **From a fresh clone**, the generated vegetation meshes (`Content/Environment/Vegetation/SM_PVE_*`,
 about 1.7 GB) aren't in the repository. Generate them once with step 1 of *Rebuilding the world*
@@ -115,7 +116,7 @@ time-control hut, in menus and after a crash.
 - **The night look**: a deep navy sky, not the bright blue an atmosphere gives under the moon. The
   sky's own luminance is turned down to 30 % at night and back up through the dawn. The star map is
   drawn at load time across the whole dome:
-  - about 9,500 stars, sized and placed by solid angle, most of them faint, the brightest with a soft
+  - about 10,000 stars, sized and placed by solid angle, most of them faint, the brightest with a soft
     cross-shaped halo;
   - a faint Milky Way band, with cloudy structure and a dark rift;
   - a warm sodium glow low over the valley, where the towns are.
@@ -450,6 +451,41 @@ lane position and surface, plus streaming stats (road generated, chunks, tiles, 
 - `Config/DefaultInput.ini`: legacy `PlayerInput` / `InputComponent`; input is read directly in
   `ASHPlayerController`.
 - Backups of the original three files are in `Saved/*.bak`.
+- `Config/DefaultGame.ini`: packaging settings. Shipping by default, the map, and the folders the
+  game loads by path at runtime (the cooker can't see those references), so they are always cooked.
+- `smallhours.Build.cs`: `bUseUnity = false`. Each source file keeps small helpers (`Smooth`, `Fbm`, ...)
+  in an anonymous namespace, which clash when a unity build pastes the files together, as a Shipping
+  build does.
+
+## Packaging the Mac app
+
+```bash
+"/Users/Shared/Epic Games/UE_5.9/Engine/Build/BatchFiles/RunUAT.sh" BuildCookRun -project="$PWD/smallhours.uproject" -platform=Mac -clientconfig=Shipping -build -cook -stage -pak -nop4 -utf8output -unattended
+```
+
+The app is `Saved/StagedBuilds/Mac/smallhours-Mac-Shipping.app` (about 1.5 GB). Take it from there,
+not from `-archive`: in this engine version the archive step copies the bare executable from
+`Binaries/` without the cooked content. The vegetation meshes must exist first (*Rebuilding the
+world*, step 1).
+
+For the release, the app is copied to `Small Hours.app`, `CFBundleName` and `CFBundleDisplayName` in
+its `Info.plist` are set to `Small Hours`, and it is signed ad hoc again with only the sandbox
+entitlement, then zipped with `ditto -c -k --sequesterRsrc --keepParent`:
+
+```bash
+codesign --force --deep --sign - --entitlements sandbox.plist "Small Hours.app"
+```
+
+Things that only break in a cooked build:
+- A static mesh's vertex data isn't kept on the CPU, so code can't read it at runtime. The star
+  dome is a sphere built in code for this reason.
+- A material needs its usage flags (Nanite, instanced static meshes) saved in the asset. The editor
+  quietly compiles a missing one; a cooked game falls back to the default material.
+- The app is sandboxed, so its saves, settings, logs and screenshots are under
+  `~/Library/Containers/com.YourCompany.smallhours/Data/Library/Application Support/Epic/smallhours/Saved/`.
+- Shipping strips the log. To see it, stage a Development build from the same cook
+  (`-clientconfig=Development -skipcook -stagingdirectory=<dir>`); its log is in the container's
+  `Library/Logs/smallhours/`. Every self-test flag works in a packaged build too.
 
 ## Known limitations
 

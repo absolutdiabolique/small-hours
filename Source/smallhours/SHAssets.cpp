@@ -154,6 +154,8 @@ UMaterialInstanceDynamic* SHAssets::Emissive(UObject* Outer, const FLinearColor&
 		{
 			UE_LOG(LogTemp, Log, TEXT("SmallHours: emissive material texture parameter '%s'"), *Info.Name.ToString());
 		}
+		// A cooked build has no parameter list to read: use the name the editor reports.
+		if (TexParams.Num() == 0) TexParams.Add(FMaterialParameterInfo(TEXT("LinearColor")));
 	}
 	for (const FMaterialParameterInfo& Info : TexParams)
 	{

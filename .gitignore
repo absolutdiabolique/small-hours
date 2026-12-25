@@ -15,3 +15,7 @@ Content/Environment/Vegetation/SM_PVE_*.uasset
 
 # macOS
 .DS_Store
+
+# Written by packaging
+Build/Mac/FileOpenOrder/
+Build/Mac/*.PackageVersionCounter

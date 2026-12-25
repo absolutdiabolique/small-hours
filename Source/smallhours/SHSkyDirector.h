@@ -10,6 +10,7 @@ class UDirectionalLightComponent;
 class USkyLightComponent;
 class UExponentialHeightFogComponent;
 class UStaticMeshComponent;
+class UProceduralMeshComponent;
 class UMaterialInstanceDynamic;
 class UInstancedStaticMeshComponent;
 class USkyAtmosphereComponent;
@@ -39,7 +40,7 @@ private:
 	UPROPERTY(VisibleAnywhere) TObjectPtr<UExponentialHeightFogComponent> Fog;
 	UPROPERTY(VisibleAnywhere) TObjectPtr<USkyAtmosphereComponent> Atmosphere;   // physically based sky, lit by sun and moon
 	UPROPERTY(VisibleAnywhere) TObjectPtr<UVolumetricCloudComponent> Clouds;
-	UPROPERTY(VisibleAnywhere) TObjectPtr<UStaticMeshComponent> Dome;
+	UPROPERTY(VisibleAnywhere) TObjectPtr<UProceduralMeshComponent> Dome;
 	UPROPERTY() TObjectPtr<UMaterialInstanceDynamic> DomeMID;
 	UPROPERTY() TObjectPtr<UStaticMeshComponent> MoonDisc;
 	UPROPERTY() TObjectPtr<UMaterialInstanceDynamic> MoonMID;

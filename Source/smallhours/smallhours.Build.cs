@@ -8,6 +8,9 @@ public class smallhours : ModuleRules
 	public smallhours(ReadOnlyTargetRules Target) : base(Target)
 	{
 		PCHUsage = PCHUsageMode.UseExplicitOrSharedPCHs;
+		// Each file keeps its own small helpers (Smooth, Fbm, ...) in an anonymous namespace; a unity
+		// build would paste them into one translation unit and they'd clash.
+		bUseUnity = false;
 	
 		PublicDependencyModuleNames.AddRange(new string[] { "Core", "CoreUObject", "Engine", "InputCore", "EnhancedInput", "ProceduralMeshComponent", "AudioMixer", "Landscape" });
 
