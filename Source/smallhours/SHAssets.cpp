@@ -73,6 +73,17 @@ namespace
 	float GRoadWetness = 0.f;
 }
 
+void SHAssets::KeepTexturesResident(UMaterialInterface* Material)
+{
+	if (!Material) return;
+	TArray<UTexture*> Used;
+	Material->GetUsedTextures(Used);
+	for (UTexture* T : Used)
+	{
+		if (UTexture2D* T2 = Cast<UTexture2D>(T)) T2->bForceMiplevelsToBeResident = true;
+	}
+}
+
 UMaterialInstanceDynamic* SHAssets::Surface(UObject* Outer, const FLinearColor& Color)
 {
 	static TWeakObjectPtr<UMaterialInterface> GAsphalt;
@@ -81,6 +92,7 @@ UMaterialInstanceDynamic* SHAssets::Surface(UObject* Outer, const FLinearColor& 
 	{
 		bTried = true;
 		GAsphalt = LoadObject<UMaterialInterface>(nullptr, TEXT("/Game/Environment/Materials/M_SH_Asphalt.M_SH_Asphalt"));
+		KeepTexturesResident(GAsphalt.Get());
 	}
 	if (!GAsphalt.IsValid()) return Lit(Outer, Color);
 	UMaterialInstanceDynamic* MID = UMaterialInstanceDynamic::Create(GAsphalt.Get(), Outer);

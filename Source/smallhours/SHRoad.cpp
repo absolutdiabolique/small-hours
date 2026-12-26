@@ -722,6 +722,7 @@ void ASHRoad::BuildTerrainMeshes()
 {
 	UMaterialInterface* GroundMat = LoadObject<UMaterialInterface>(nullptr, TEXT("/Game/Environment/Materials/M_SH_Ground.M_SH_Ground"));
 	if (!GroundMat) GroundMat = SHAssets::Lit(this, FLinearColor(0.022f, 0.032f, 0.016f));
+	SHAssets::KeepTexturesResident(GroundMat);   // the runtime mesh beyond the Landscape
 
 	auto Grid = [&](int32 Section, FVector2D Origin, float Cell, int32 NX, int32 NY, bool bSink, bool bCollision)
 	{
@@ -913,6 +914,9 @@ void ASHRoad::BuildTrees()
 		return true;
 	};
 
+	// Test: -shnoveg=<letters> leaves out the roadside rows (n), the forest beyond (f), plants (p), shrubs (s).
+	FString NoVeg;
+	FParse::Value(FCommandLine::Get(), TEXT("shnoveg="), NoVeg);
 	// Density along the road: dense forest, a wooded mountainside, a few trees clinging to the ledges.
 	auto Density = [&](int32 I) { return 0.80f * (1.f - SampleCliff[I] - SampleShelf[I]) + 0.55f * SampleShelf[I] + 0.12f * SampleCliff[I]; };
 
@@ -922,14 +926,15 @@ void ASHRoad::BuildTrees()
 		BroadleafShare = Dens > 0.6f ? 0.10f : 0.35f;
 		for (int32 Side = -1; Side <= 1; Side += 2)
 		{
-			// First row close to the verge, more rows behind it.
+			// First row close to the verge, more rows behind it, thinner: rasterizing close-up foliage is most of
+			// the GPU's frame in the forest, and the rows behind the verge are mostly beyond the headlights.
 			for (int32 Row = 0; Row < 4; ++Row)
 			{
-				if (Rng.FRand() > Dens * (Row == 0 ? 1.f : 0.7f)) continue;
-				const float MinLat = Row == 0 ? (Dens > 0.6f ? 760.f : 950.f) : 1200.f + Row * 700.f;
+				if (Rng.FRand() > Dens * (Row == 0 ? 0.6f : 0.45f)) continue;
+				const float MinLat = Row == 0 ? (Dens > 0.6f ? 860.f : 1000.f) : 1200.f + Row * 700.f;
 				const float Lat = Side * Rng.FRandRange(MinLat, MinLat + 900.f);
 				const FVector P = SamplePos[I] + SampleTangent[I] * Rng.FRandRange(0.f, Step) + SampleRight[I] * Lat;
-				PlaceTree(P.X, P.Y, 740.f);
+				if (!NoVeg.Contains(TEXT("n"))) PlaceTree(P.X, P.Y, 740.f);
 			}
 		}
 	}
@@ -942,14 +947,14 @@ void ASHRoad::BuildTrees()
 		const float Y = Rng.FRandRange(TerrainMin.Y, TerrainMax.Y);
 		const float Noise = Fbm(FVector2D(X, Y) / 40000.f);
 		if (Noise < -0.25f) continue;
-		PlaceTree(X, Y, 2600.f);
+		if (!NoVeg.Contains(TEXT("f"))) PlaceTree(X, Y, 2600.f);
 	}
 	// Undergrowth: shrubs and low plants along the verges and under the trees.
 	if (bReal)
 	{
 		auto PlaceLow = [&](UInstancedStaticMeshComponent* C, float MeshH, int32 I, float Lat, float MinH, float MaxH)
 		{
-			if (!C) return;
+			if (!C || NoVeg.Contains(C == Plants ? TEXT("p") : TEXT("s"))) return;
 			const FVector P = SamplePos[I] + SampleTangent[I] * Rng.FRandRange(0.f, Step) + SampleRight[I] * Lat;
 			if (!Clear(I * Step, FMath::Abs(Lat), -1000.f) || Slope(P.X, P.Y) > 1.2f) return;
 			const float S = Rng.FRandRange(MinH, MaxH) / MeshH;

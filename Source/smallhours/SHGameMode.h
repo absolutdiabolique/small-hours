@@ -13,6 +13,8 @@ class ASHSkyDirector;
 class ASHPhantoms;
 class ASHGhost;
 class ASHTraffic;
+class ASHRouteRoad;
+struct FSHChapter;
 
 /** Accessibility and comfort options (outline section 15). */
 USTRUCT()
@@ -53,7 +55,9 @@ enum class ESHMenu : uint8
 	Settings,
 	Nap,
 	Crash,
-	Finish
+	Finish,
+	Story,      // choose a story chapter
+	StoryEnd    // a chapter driven to its end
 };
 
 UCLASS()
@@ -100,9 +104,23 @@ public:
 	/** Zen drive: an endless generated road, no clock pressure, no fatigue, no crashes. */
 	bool IsZen() const { return bZen; }
 	float GetZenKm() const;
-	bool IsAutoPilot() const { return (bAutoTest && AutoTime < AutoCrashTime) || bPhantomTest || bSymptomTest || bSymptomVideo || bLookTest || bGhostTest || bTrafficTest || bLiveTest; }
+	/** Story mode: a real road by day (ASHRouteRoad), one chapter of SHStory. */
+	bool IsStory() const { return bStory; }
+	const FSHChapter* GetChapter() const;
+	ASHRouteRoad* GetRoute() const;
+	/** The name of the place the car is passing (lower left of the screen), and how visible it is. */
+	FString GetPlaceCaption() const { return PlaceCaption; }
+	FString GetPlaceSubtitle() const { return PlaceSubtitle; }
+	float GetPlaceAlpha() const;
+	/** Story finish card lines. */
+	FString GetStoryResult() const;
+	float GetStoryBest(const FString& Route) const { const float* B = StoryBest.Find(Route); return B ? *B : 0.f; }
+	bool IsAutoPilot() const { return (bAutoTest && AutoTime < AutoCrashTime) || bPhantomTest || bSymptomTest || bSymptomVideo || bLookTest || bGhostTest || bTrafficTest || bLiveTest || bRouteTest; }
 	/** -shphantomtest: drives tired and shows each perception slip in turn, saving screenshots. */
 	bool IsPhantomTest() const { return bPhantomTest || bSymptomTest || bSymptomVideo || bLookTest || bGhostTest || bTrafficTest || bLiveTest; }
+	/** -shroutetest: the story route survey drives itself, standing still for its photographs. */
+	bool IsRouteTest() const { return bRouteTest; }
+	float GetAutoSpeedCap() const { return AutoSpeedCap; }
 	/** Recording (-shsymptomvideo): the caption burned into the clip. */
 	const FString& GetVideoCaption() const { return VideoCaption; }
 	const TArray<FSHSplit>& GetSplits() const { return Splits; }
@@ -126,6 +144,9 @@ public:
 	/** Reload the map as a Zen drive (from the intro), or back as the trial. */
 	void EnterZen();
 	void LeaveZen();
+	/** From the intro: the list of story chapters. */
+	void OpenStoryMenu();
+	void EnterStory(const FString& Route);
 	void TogglePause();
 	/** Zen drive: put the car back in its lane on the nearest stretch of road, stopped. */
 	void ZenBackOnRoad();
@@ -211,6 +232,23 @@ private:
 
 	void UpdateAutoTest(float RealDt);
 	void UpdateZen(float RealDt);
+	void UpdateStory(float RealDt);
+	void UpdateRouteTest(float RealDt);
+	void SetupStoryWorld();
+	bool bStory = false;
+	bool bRouteTest = false;
+	float AutoSpeedCap = 1e9f;
+	int32 StoryChapter = INDEX_NONE;
+	TArray<FString> ShownPlaces;
+	TArray<TPair<FString, FString>> PlaceQueue;
+	FString PlaceCaption, PlaceSubtitle;
+	float PlaceTimer = 0.f;
+	float StoryTime = 0.f;
+	bool bStoryNewBest = false;
+	float StoryPrevBest = 0.f;
+	TMap<FString, float> StoryBest;
+	float SavedDayOffset = 0.f;    // story mode brightness, relative to the exposure that suits the chapter's sun
+	float StoryBaseEV = 2.3f;
 	void UpdatePhantomTest(float RealDt);
 	bool bPhantomTest = false;
 	void UpdateSymptomTest(float RealDt);

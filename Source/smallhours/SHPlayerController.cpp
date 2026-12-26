@@ -85,9 +85,14 @@ void ASHPlayerController::PlayerTick(float DeltaTime)
 	{
 	case ESHPhase::Intro:
 		if (FParse::Param(FCommandLine::Get(), TEXT("shdrifttest"))) GM->BeginTrial();
-		if (Pressed(EKeys::Z) || Pressed(EKeys::Gamepad_FaceButton_Top))
+		if (!GM->IsStory() && (Pressed(EKeys::Z) || Pressed(EKeys::Gamepad_FaceButton_Top)))
 		{
 			GM->EnterZen();
+			return;
+		}
+		if (!GM->IsStory() && (Pressed(EKeys::S) || Pressed(EKeys::Gamepad_FaceButton_Left)))
+		{
+			GM->OpenStoryMenu();
 			return;
 		}
 		if (bConfirm || Pressed(EKeys::W) || Pressed(EKeys::Up) || Pressed(EKeys::Gamepad_RightTrigger))
@@ -114,7 +119,7 @@ void ASHPlayerController::PlayerTick(float DeltaTime)
 	}
 
 	// --- self-test autopilot: keep the left lane at ~85 km/h, then steer off the road
-	if (GM->IsAutoTest() || GM->IsPhantomTest())
+	if (GM->IsAutoTest() || GM->IsPhantomTest() || GM->IsRouteTest())
 	{
 		FSHDriverInput In;
 		if (GM->GetRoad())
@@ -138,7 +143,7 @@ void ASHPlayerController::PlayerTick(float DeltaTime)
 			// Pure pursuit: the front-wheel angle that arcs the car onto the target point.
 			const float WheelDeg = FMath::RadiansToDegrees(FMath::Atan(2.f * 2.62f * FMath::Sin(FMath::DegreesToRadians(Err)) / (Look / 100.f)));
 			In.Steer = FMath::Clamp(Car->SteerForRoadWheel(WheelDeg), -1.f, 1.f);
-			const float Want = GM->IsAutoPilot() ? FMath::Min(85.f, Road->AdvisorySpeedKmh(Q.Distance)) : 100.f;
+			const float Want = FMath::Min(GM->IsAutoPilot() ? FMath::Min(85.f, Road->AdvisorySpeedKmh(Q.Distance)) : 100.f, GM->GetAutoSpeedCap());
 			In.Throttle = Car->GetSpeedKmh() < Want ? 1.f : 0.f;
 			In.Brake = Car->GetSpeedKmh() > Want + 6.f ? FMath::Clamp((Car->GetSpeedKmh() - Want) / 20.f, 0.2f, 1.f) : 0.f;
 		}
@@ -183,7 +188,7 @@ void ASHPlayerController::PlayerTick(float DeltaTime)
 	if (Pressed(EKeys::N) || Pressed(EKeys::Gamepad_FaceButton_Top)) GM->RequestNapMenu();
 	if (Pressed(EKeys::C)) GM->RequestCoffee();
 	if (Pressed(EKeys::F)) GM->RequestFuel();
-	if (GM->IsZen())
+	if (GM->IsZen() || GM->IsStory())
 	{
 		if (Pressed(EKeys::R) || Pressed(EKeys::Gamepad_FaceButton_Left)) GM->ZenBackOnRoad();
 	}

@@ -1263,6 +1263,13 @@ void ASHCarPawn::UpdateVision(float RealDt)
 	PP.ColorSaturationShadows = FVector4(ShadowSat, ShadowSat, ShadowSat, 1.f);
 	PP.ColorCorrectionShadowsMax = 0.09f + 0.10f * Darkness;
 	PP.VignetteIntensity = FMath::Clamp(0.35f + 0.6f * TunnelAmount, 0.f, 1.f);
+	if (bDaylight)
+	{
+		// Day: neutral shadows and full colour; a light vignette.
+		PP.ColorGainShadows = FVector4(1.f, 1.f, 1.f, 1.f);
+		PP.ColorSaturationShadows = FVector4(1.f, 1.f, 1.f, 1.f);
+		PP.VignetteIntensity = 0.25f;
+	}
 	PP.SceneFringeIntensity = 3.f * TunnelAmount + 4.f * Groggy + 2.5f * Symptoms->Ghost;
 	// Halos round the lights as fatigue rises (and through watering eyes).
 	// A beaded windscreen smears every light into a halo.
@@ -1396,7 +1403,7 @@ void ASHCarPawn::UpdateHead(float RealDt)
 
 void ASHCarPawn::UpdateLights()
 {
-	const bool bOn = !bResting;
+	const bool bOn = !bResting && (!bDaylight || bHighBeam);
 	const float Beam = bHighBeam ? 2.4f : 1.f;
 	for (USpotLightComponent* L : {HeadlightL.Get(), HeadlightR.Get()})
 	{
@@ -1410,7 +1417,7 @@ void ASHCarPawn::UpdateLights()
 		L->SetRelativeRotation(R);
 	}
 	TailLight->SetVisibility(bOn);
-	DashLight->SetVisibility(bOn);
+	DashLight->SetVisibility(!bResting && !bDaylight);
 }
 
 void ASHCarPawn::UpdateGauges(float Dt)

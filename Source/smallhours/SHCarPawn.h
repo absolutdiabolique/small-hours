@@ -146,6 +146,10 @@ public:
 	// --- -shdrifttest: handling runs with no obstacles and tarmac everywhere
 	/** Zen mode: no crashes (every hit is a bump, without damage) and no fuel use. */
 	bool bZen = false;
+	/** Story mode: broad daylight. The headlights stay off (L puts the main beam on), the grading is neutral. */
+	void SetDaylight(bool bOn) { bDaylight = bOn; }
+	bool IsDaylight() const { return bDaylight; }
+	static constexpr float DefaultDayExposure = 2.3f;
 	bool bHandlingTest = false;
 	ESHSurface TestSurface = ESHSurface::Asphalt;
 	void TestPlace(const FVector& Location, float YawDeg, float SpeedKmh);
@@ -313,6 +317,7 @@ private:
 	float VisionTime = 0.f;
 	float AlertFlash = 0.f;     // rumble strip / near miss widening
 	float NightExposureEV = 2.3f;
+	bool bDaylight = false;
 
 	// --- head
 	float LookYaw = 0.f, LookPitch = 0.f, LookIdle = 0.f;

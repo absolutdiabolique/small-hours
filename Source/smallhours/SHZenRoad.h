@@ -17,6 +17,7 @@
 
 #include "CoreMinimal.h"
 #include "SHRoad.h"
+#include "SHRoadMath.h"
 #include "SHZenRoad.generated.h"
 
 class UProceduralMeshComponent;
@@ -73,7 +74,46 @@ public:
 		TArray<TArray<int32>> Cells;   // global sample indices
 	};
 
-private:
+	struct FChunk
+	{
+		TArray<TObjectPtr<UPrimitiveComponent>> Parts;
+	};
+
+protected:
+	// --- hooks for roads that are not generated (ASHRouteRoad): the defaults are the Zen road's
+	/** Lay more road ahead of the car, finalize it and forget it far behind. */
+	virtual void GrowRoad();
+	/** Ground height (cm). */
+	virtual float GroundZ(const FNearGrid& G, double X, double Y) const;
+	/** Could the road pass within reach of this rectangle (so tiles there must wait for it)? */
+	virtual bool TileNeedsRoad(const FBox2D& Rect) const;
+	/** How far the road has been generated along X (cm): tiles and forest beyond it wait. */
+	virtual double FrontX() const;
+	/** Trees, undergrowth and rocks along samples G0..G1. */
+	virtual void DressChunk(int32 G0, int32 G1, FChunk& Out, FRandomStream& R, const FNearGrid& NG);
+	/** Trees in a forest cell away from the road. */
+	virtual void BuildForest(const FIntPoint& Cell);
+	/** Guardrail on this side (+1 right, -1 left) at sample G? */
+	virtual bool RailAt(int32 G, int32 Side) const;
+	/** A bridge deck at sample G (no verges, posts or ground-shaped shoulders). */
+	virtual bool IsBridge(int32 G) const { return false; }
+	/** Height of the verge strips beside the road relative to the centreline (cm). */
+	virtual float VergeZ(int32 G, float Lat) const;
+	/** Vertex colours of a terrain tile (the Zen ground material ignores them). */
+	virtual void ColorTile(const FIntVector& Key, SHRoadMath::FMeshBuffers& B) {}
+	/** Anything else a terrain tile carries (water). Z is the (N+2)^2 height grid with a ring outside. */
+	virtual void TileExtras(const FIntVector& Key, const FBox2D& Rect, double Cell, int32 N, const TArray<float>& Z, UProceduralMeshComponent* Mesh) {}
+
+	/** Materials and meshes shared by every streamed piece. */
+	void LoadAssets();
+	/** How far the road shapes the ground on either side of sample G (never past the halfway line to another leg). */
+	void ComputeExtents(int32 G);
+
+	bool bWhiteReflectors = false;    // US roads: white delineators on both sides
+	float ChevronCurvature = 1.f / 190.f;   // chevron boards on bends tighter than this (1/m)
+	int32 NumTileLevels = 5;          // 256 m tiles (4 m cells) ... 4096 m (64 m cells)
+	double TileRangeCm = 1200000.0;   // terrain out to 12 km
+
 	// --- centreline
 	struct FSeg { float Len; float K0; float K1; };
 	struct FGen { double X = 0.0, Y = 0.0, Psi = 0.0; int32 Sub = 0; float LastSign = 1.f; };
@@ -91,7 +131,6 @@ private:
 	void MakeNearGrid(const FBox2D& Rect, float Margin, FNearGrid& Out) const;
 	/** Nearest finalized road point: global sample, signed lateral (cm), perpendicular distance, road Z. */
 	bool Nearest(const FNearGrid& G, double X, double Y, int32& OutIdx, float& OutLat, float& OutDist, float& OutRoadZ) const;
-	float GroundZ(const FNearGrid& G, double X, double Y) const;
 	/** The road's average offset from the middle of the band around this X (m): the mountainside is laid
 	 *  out relative to where the road actually runs, so the road keeps to a contour. */
 	float LatOffsetAt(double Xm) const;
@@ -99,10 +138,6 @@ private:
 	float FarAt(double Xc, double Yc) const;
 
 	// --- streaming
-	struct FChunk
-	{
-		TArray<TObjectPtr<UPrimitiveComponent>> Parts;
-	};
 	struct FTile
 	{
 		TObjectPtr<UProceduralMeshComponent> Mesh;
@@ -110,12 +145,19 @@ private:
 	};
 	void UpdateStreaming(double BudgetSeconds, bool bUnlimited);
 	void BuildChunk(int32 C);
-	void BuildForest(const FIntPoint& Cell);
 	void BuildTile(const FIntVector& Key, FTile& Tile);
 	FBox2D TileRect(const FIntVector& Key) const;
-	bool TileNeedsRoad(const FBox2D& Rect) const;
 	void DestroyParts(TArray<TObjectPtr<UPrimitiveComponent>>& Parts);
 	UInstancedStaticMeshComponent* NewISM(UStaticMesh* Mesh, UMaterialInterface* Mat, bool bCollide, bool bShadow, TArray<TObjectPtr<UPrimitiveComponent>>& Parts);
+	/** Trees: wind off beyond 40 m, rigid shadow caching, and gone beyond TreeCullCm (0 keeps them all). */
+	void SetupTreeISM(UInstancedStaticMeshComponent* C) const;
+	/** How far trees are drawn (cm; 0: as far as the forest goes). -shtreecull=<metres> overrides it. */
+	float TreeCullCm = 0.f;
+	/** The share of roadside tree spots (first 40 m) that get a tree. -shneartrees=<0..1> overrides it.
+	 *  Close-up foliage is the GPU's biggest cost (Nanite draws every layer of leaf cards), so the roadside is
+	 *  kept about as open as a real forest edge. */
+	float NearTreeKeep = 0.45f;
+	bool bNearTreeOverride = false;
 
 	TArray<FSample> Samples;
 	int32 Base = 0;            // global index of Samples[0]
@@ -140,6 +182,8 @@ private:
 	UPROPERTY() TObjectPtr<UMaterialInterface> GroundMat;
 	UPROPERTY() TObjectPtr<UMaterialInterface> AsphaltMat;
 	UPROPERTY() TObjectPtr<UMaterialInterface> MarksMat;
+	UPROPERTY() TObjectPtr<UMaterialInterface> CentreMat;   // centre line (null: as the edge lines)
+	UPROPERTY() TObjectPtr<UMaterialInterface> VergeMat;    // verge strips (null: the ground material)
 	UPROPERTY() TObjectPtr<UMaterialInterface> ShoulderMat;
 	UPROPERTY() TObjectPtr<UMaterialInterface> PostMat;
 	UPROPERTY() TObjectPtr<UMaterialInterface> RedMat;

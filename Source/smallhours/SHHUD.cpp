@@ -6,6 +6,8 @@
 #include "SHTypes.h"
 #include "SHAssets.h"
 #include "SHSymptoms.h"
+#include "SHStory.h"
+#include "SHRouteRoad.h"
 #include "CanvasItem.h"
 
 #include "Engine/Canvas.h"
@@ -225,8 +227,69 @@ void ASHHUD::DrawMenu(ASHGameMode* GM, float Y, const FLinearColor& Color, const
 	}
 }
 
+void ASHHUD::DrawStoryIntro(ASHGameMode* GM)
+{
+	const FSHChapter* C = GM->GetChapter();
+	if (!C) return;
+	UFont* Big = GEngine->GetLargeFont();
+	UFont* Med = GEngine->GetMediumFont();
+	const float W = Canvas->SizeX, H = Canvas->SizeY;
+	const FLinearColor Ink(0.96f, 0.93f, 0.86f, 1.f), InkDim(0.82f, 0.78f, 0.70f, 1.f);
+	DrawRect(FLinearColor(0.f, 0.f, 0.f, 0.55f), 0, H * 0.18f, W, H * 0.64f);
+	DrawCentered(C->Number, H * 0.23f, Med, 1.1f * S, InkDim);
+	DrawCentered(C->Title, H * 0.28f, Big, 2.0f * S, Ink);
+	DrawCentered(C->Where, H * 0.37f, Med, 1.05f * S, InkDim);
+	DrawCentered(C->Text, H * 0.45f, Med, 1.1f * S, Ink);
+	DrawCentered(TEXT("W / S  throttle, brake      A / D  steer      mouse  look around      R  back on the road      L  main beam      T  radio      Esc  menu"),
+		H * 0.64f, Med, 0.9f * S, InkDim);
+	const float Pulse = 0.55f + 0.45f * FMath::Sin(GetWorld()->GetRealTimeSeconds() * 2.5f);
+	DrawCentered(TEXT("press  Enter  to drive"), H * 0.72f, Med, 1.2f * S, Ink * FLinearColor(1, 1, 1, Pulse));
+	if (const ASHRouteRoad* R = GM->GetRoute())
+	{
+		DrawCentered(R->IsLoaded() ? R->GetAttribution() : FString(TEXT("Route data missing: run Tools/routes/build_routes.py")), H * 0.94f, Med, 0.75f * S, InkDim * FLinearColor(1, 1, 1, 0.7f));
+	}
+}
+
+void ASHHUD::DrawPlaceCaption(ASHGameMode* GM)
+{
+	const float A = GM->GetPlaceAlpha();
+	if (A <= 0.001f) return;
+	UFont* Big = GEngine->GetLargeFont();
+	UFont* Med = GEngine->GetMediumFont();
+	const float H = Canvas->SizeY;
+	const FLinearColor Ink(0.97f, 0.95f, 0.90f, A), InkDim(0.88f, 0.85f, 0.78f, 0.85f * A);
+	const float X = 70.f * S, Y = H * 0.58f;
+	float TW = 0.f, TH = 0.f, SW = 0.f, SH = 0.f;
+	GetTextSize(GM->GetPlaceCaption(), TW, TH, Big, 2.0f * S);
+	GetTextSize(GM->GetPlaceSubtitle(), SW, SH, Med, 1.4f * S);
+	DrawRect(FLinearColor(0.f, 0.f, 0.f, 0.4f * A), X - 22.f * S, Y - 14.f * S, FMath::Max(TW, SW) + 44.f * S, TH + SH + 42.f * S);
+	DrawText(GM->GetPlaceCaption(), Ink, X, Y, Big, 2.0f * S);
+	DrawRect(Ink, X, Y + TH + 6.f * S, FMath::Min(TW, 260.f * S), 2.f * S);
+	if (!GM->GetPlaceSubtitle().IsEmpty()) DrawText(GM->GetPlaceSubtitle(), InkDim, X, Y + TH + 16.f * S, Med, 1.4f * S);
+}
+
+void ASHHUD::DrawStoryEnd(ASHGameMode* GM)
+{
+	const FSHChapter* C = GM->GetChapter();
+	if (!C) return;
+	UFont* Big = GEngine->GetLargeFont();
+	UFont* Med = GEngine->GetMediumFont();
+	const float W = Canvas->SizeX, H = Canvas->SizeY;
+	const FLinearColor Ink(0.96f, 0.93f, 0.86f, 1.f), InkDim(0.80f, 0.76f, 0.68f, 1.f);
+	DrawRect(FLinearColor(0.f, 0.f, 0.f, 0.6f), 0, H * 0.22f, W, H * 0.62f);
+	DrawCentered(FString::Printf(TEXT("%s  ·  %s"), *C->Number, *C->Title), H * 0.27f, Big, 1.5f * S, Ink);
+	DrawCentered(GM->GetStoryResult(), H * 0.36f, Med, 1.05f * S, InkDim);
+	DrawCentered(C->Outro, H * 0.42f, Med, 1.1f * S, Ink);
+	DrawMenu(GM, H * 0.52f, InkDim, Ink);
+}
+
 void ASHHUD::DrawIntro(ASHGameMode* GM)
 {
+	if (GM->IsStory())
+	{
+		DrawStoryIntro(GM);
+		return;
+	}
 	UFont* Big = GEngine->GetLargeFont();
 	UFont* Med = GEngine->GetMediumFont();
 	const float H = Canvas->SizeY;
@@ -244,6 +307,7 @@ void ASHHUD::DrawIntro(ASHGameMode* GM)
 	const float Pulse = 0.55f + 0.45f * FMath::Sin(GetWorld()->GetRealTimeSeconds() * 2.5f);
 	DrawCentered(TEXT("press  Enter  to start"), H * 0.80f, Med, 1.2f * S, Warm * FLinearColor(1, 1, 1, Pulse));
 	DrawCentered(TEXT("Z  (gamepad Y)   Zen drive  ·  an endless generated mountain road, no clock, no fatigue"), H * 0.86f, Med, 0.95f * S, WarmDim);
+	DrawCentered(TEXT("S  (gamepad X)   Story  ·  real roads by day: Highway 1 at Big Sur, the east shore of Lake Tahoe"), H * 0.90f, Med, 0.95f * S, WarmDim);
 }
 
 void ASHHUD::DrawDebug(ASHGameMode* GM)
@@ -325,6 +389,10 @@ void ASHHUD::DrawHUD()
 	{
 		DrawIntro(GM);
 	}
+	if (GM->IsStory() && Phase == ESHPhase::Driving && GM->GetMenu() == ESHMenu::None)
+	{
+		DrawPlaceCaption(GM);
+	}
 
 	// --- nap: the dashboard clock ticking forward in the dark
 	if (GM->IsNapClockVisible())
@@ -334,7 +402,7 @@ void ASHHUD::DrawHUD()
 	}
 
 	// --- time card at time controls and the finish
-	if (GM->ShouldShowTimeCard())
+	if (GM->ShouldShowTimeCard() && !GM->IsStory())
 	{
 		DrawTimeCard(GM, Phase == ESHPhase::Finished ? 1.f : 1.f);
 	}
@@ -355,6 +423,15 @@ void ASHHUD::DrawHUD()
 		DrawRect(FLinearColor(0, 0, 0, 0.45f), 0, H * 0.55f, W, H * 0.3f);
 		DrawCentered(TEXT("How long?"), H * 0.58f, Med, 1.2f * S, WarmDim);
 		DrawMenu(GM, H * 0.64f, WarmDim, Warm);
+		break;
+	case ESHMenu::Story:
+		DrawRect(FLinearColor(0, 0, 0, 0.78f), 0, 0, W, H);
+		DrawCentered(GM->GetMenuTitle(), H * 0.30f, Big, 1.3f * S, Warm);
+		DrawCentered(TEXT("Daytime drives on real roads, built from OpenStreetMap, USGS elevation data and ESA land cover."), H * 0.38f, Med, 0.95f * S, WarmDim);
+		DrawMenu(GM, H * 0.46f, WarmDim, Warm);
+		break;
+	case ESHMenu::StoryEnd:
+		DrawStoryEnd(GM);
 		break;
 	case ESHMenu::Finish:
 		DrawRect(FLinearColor(0, 0, 0, 0.55f), 0, H * 0.55f, W, H * 0.35f);

@@ -88,10 +88,8 @@ namespace
 	constexpr double ForestCell = 51200.0;
 	constexpr double ForestRadius = 190000.0;
 	constexpr double ForestDrop = 250000.0;
-	constexpr int32 TileLevels = 5;         // 256 m (4 m cells) ... 4096 m (64 m cells)
 	constexpr int32 TileCells = 64;
 	constexpr double TileBase = 25600.0;    // cm
-	constexpr double TileRange = 1200000.0; // terrain out to 12 km
 	constexpr float NearReach = 17000.f;    // the road shapes the ground at most this far out (cm)
 
 	double TileSizeAt(int32 Level) { return TileBase * double(1 << Level); }
@@ -128,11 +126,11 @@ ASHZenRoad::ASHZenRoad()
 // ---------------------------------------------------------------------------------------------
 // Build and stream
 
-void ASHZenRoad::Build()
+void ASHZenRoad::LoadAssets()
 {
-	const double T0 = FPlatformTime::Seconds();
 	GroundMat = LoadObject<UMaterialInterface>(nullptr, TEXT("/Game/Environment/Materials/M_SH_Ground.M_SH_Ground"));
 	if (!GroundMat) GroundMat = SHAssets::Lit(this, FLinearColor(0.022f, 0.032f, 0.016f));
+	SHAssets::KeepTexturesResident(GroundMat);
 	AsphaltMat = SHAssets::Surface(this, FLinearColor(0.030f, 0.030f, 0.032f));
 	MarksMat = SHAssets::Lit(this, FLinearColor(0.80f, 0.80f, 0.74f));
 	ShoulderMat = SHAssets::Surface(this, FLinearColor(0.085f, 0.075f, 0.065f));
@@ -151,6 +149,23 @@ void ASHZenRoad::Build()
 	ShrubMesh = LoadVeg(TEXT("SM_PVE_Shrub"));
 	PlantMesh = LoadVeg(TEXT("SM_PVE_Plant"));
 	BoulderMesh = LoadObject<UStaticMesh>(nullptr, TEXT("/PCG/SampleContent/SimpleForest/Meshes/PCG_Boulder_02.PCG_Boulder_02"));
+	float CullM = 0.f;
+	if (FParse::Value(FCommandLine::Get(), TEXT("shtreecull="), CullM)) TreeCullCm = CullM * 100.f;
+	bNearTreeOverride = FParse::Value(FCommandLine::Get(), TEXT("shneartrees="), NearTreeKeep);
+}
+
+void ASHZenRoad::SetupTreeISM(UInstancedStaticMeshComponent* C) const
+{
+	if (!C) return;
+	C->SetWorldPositionOffsetDisableDistance(4000);
+	C->ShadowCacheInvalidationBehavior = EShadowCacheInvalidationBehavior::Rigid;
+	if (TreeCullCm > 0.f) C->SetCullDistances(int32(TreeCullCm * 0.85f), int32(TreeCullCm));
+}
+
+void ASHZenRoad::Build()
+{
+	const double T0 = FPlatformTime::Seconds();
+	LoadAssets();
 
 	// The road starts at the origin, heading along the band, on a short straight.
 	Gen.X = 0.0;
@@ -189,10 +204,7 @@ void ASHZenRoad::Tick(float DeltaSeconds)
 	const bool bJump = FVector::Dist2D(OldFocus, Focus) > 30000.0;
 	if (bJump) NextStreamCheck = 0.0;
 
-	// Lay more road ahead (a few bends per frame at most), finalize it, forget it far behind.
-	for (int32 K = 0; K < 3 && Base + Samples.Num() < FocusIndex + HeadSamples; ++K) GenerateElement();
-	FinalizeSamples();
-	TrimBehind();
+	GrowRoad();
 	if (bJump)
 	{
 		UpdateStreaming(0.0, true);
@@ -202,6 +214,19 @@ void ASHZenRoad::Tick(float DeltaSeconds)
 		UpdateStreaming(0.004, false);
 		MaxFrameMs = FMath::Max(MaxFrameMs, (FPlatformTime::Seconds() - T0) * 1000.0);
 	}
+}
+
+void ASHZenRoad::GrowRoad()
+{
+	// Lay more road ahead (a few bends per frame at most), finalize it, forget it far behind.
+	for (int32 K = 0; K < 3 && Base + Samples.Num() < FocusIndex + HeadSamples; ++K) GenerateElement();
+	FinalizeSamples();
+	TrimBehind();
+}
+
+double ASHZenRoad::FrontX() const
+{
+	return Finalized > Base ? At(Finalized - 1).P.X : -1e18;
 }
 
 FString ASHZenRoad::GetStats() const
@@ -392,7 +417,15 @@ void ASHZenRoad::FinalizeSamples()
 			Z = FMath::Clamp(Z, Prev - 0.085f * ZenStep, Prev + 0.085f * ZenStep);
 		}
 		S.P.Z = Z;
+		ComputeExtents(G);
+		++Finalized;
+	}
+}
 
+void ASHZenRoad::ComputeExtents(int32 G)
+{
+	{
+		FSample& S = Samples[G - Base];
 		// How far out the road shapes the ground on each side: never more than halfway to another leg
 		// of the road (the inside of a hairpin, the next leg of a ravine), nor past a bend's centre.
 		float ExtL = 15000.f, ExtR = 15000.f;
@@ -423,7 +456,6 @@ void ASHZenRoad::FinalizeSamples()
 		}
 		S.ExtL = FMath::Max(ExtL, 1000.f);
 		S.ExtR = FMath::Max(ExtR, 1000.f);
-		++Finalized;
 	}
 }
 
@@ -757,9 +789,9 @@ void ASHZenRoad::UpdateStreaming(double Budget, bool bUnlimited)
 	{
 		NextStreamCheck = FPlatformTime::Seconds() + 0.25;
 		WantTiles.Reset();
-		const int32 Top = TileLevels - 1;
+		const int32 Top = NumTileLevels - 1;
 		const double TopSize = TileSizeAt(Top);
-		const int32 R = FMath::CeilToInt(TileRange / TopSize);
+		const int32 R = FMath::CeilToInt(TileRangeCm / TopSize);
 		const int32 FX = FMath::FloorToInt(F.X / TopSize), FY = FMath::FloorToInt(F.Y / TopSize);
 		TFunction<void(int32, int32, int32)> Visit = [&](int32 Level, int32 IX, int32 IY)
 		{
@@ -779,11 +811,11 @@ void ASHZenRoad::UpdateStreaming(double Budget, bool bUnlimited)
 		{
 			for (int32 IX = FX - R; IX <= FX + R; ++IX)
 			{
-				if (DistToRect(F, TileRect(FIntVector(Top, IX, IY))) < TileRange) Visit(Top, IX, IY);
+				if (DistToRect(F, TileRect(FIntVector(Top, IX, IY))) < TileRangeCm) Visit(Top, IX, IY);
 			}
 		}
 	}
-	const double FrontX = Finalized > Base ? At(Finalized - 1).P.X : -1e18;
+	const double FrontX = this->FrontX();
 	TArray<TPair<double, FIntVector>> BuildTiles;
 	for (const FIntVector& K : WantTiles)
 	{
@@ -822,7 +854,7 @@ void ASHZenRoad::UpdateStreaming(double Budget, bool bUnlimited)
 		bool bReady = true, bCovered = false;
 		// Merged into a parent?
 		FIntVector A = K;
-		while (A.X < TileLevels - 1)
+		while (A.X < NumTileLevels - 1)
 		{
 			A = FIntVector(A.X + 1, FMath::FloorToInt(A.Y / 2.0), FMath::FloorToInt(A.Z / 2.0));
 			if (WantTiles.Contains(A)) { bCovered = true; bReady = Tiles.Contains(A); break; }
@@ -947,6 +979,7 @@ void ASHZenRoad::BuildTile(const FIntVector& Key, FTile& Tile)
 	SkirtEdge([&](int32 K) { return (N - 1) * N + K; });
 	SkirtEdge([&](int32 K) { return K * N; });
 	SkirtEdge([&](int32 K) { return K * N + N - 1; });
+	ColorTile(Key, B);
 
 	if (!Tile.Mesh)
 	{
@@ -962,8 +995,8 @@ void ASHZenRoad::BuildTile(const FIntVector& Key, FTile& Tile)
 	}
 	Tile.Mesh->CreateMeshSection_LinearColor(0, B.V, B.T, B.N, B.UV, B.C, B.Tan, Level == 0);
 	Tile.Mesh->SetMaterial(0, GroundMat);
-	const double FrontX = Finalized > Base ? At(Finalized - 1).P.X : -1e18;
-	Tile.bRoadComplete = !TileNeedsRoad(Rect) || Rect.Max.X + 60000.0 < FrontX;
+	TileExtras(Key, Rect, Cell, N, Z, Tile.Mesh);
+	Tile.bRoadComplete = !TileNeedsRoad(Rect) || Rect.Max.X + 60000.0 < FrontX();
 	TileMs += (FPlatformTime::Seconds() - T0) * 1000.0;
 	++TilesBuilt;
 }
@@ -984,15 +1017,14 @@ void ASHZenRoad::BuildChunk(int32 Chunk)
 
 	// --- surface
 	{
-		FMeshBuffers Asphalt, Marks, Shoulder, Verge;
+		FMeshBuffers Asphalt, Marks, Centre, Shoulder, Verge;
 		auto Vertex = [&](int32 G, float Lat, float Lift)
 		{
 			return At(G).P + Right3(G) * Lat + FVector(0, 0, ProfileZ(Lat) + Lift);
 		};
-		auto VergeZ = [&](int32 G, float Lat)
+		auto VergePos = [&](int32 G, float Lat)
 		{
-			const FSample& S = At(G);
-			return At(G).P + Right3(G) * Lat + FVector(0, 0, CrossSection(Lat, S.Cliff, S.Shelf, S.WallH, S.DropH) - 6.f);
+			return At(G).P + Right3(G) * Lat + FVector(0, 0, VergeZ(G, Lat));
 		};
 		auto NormalAt = [&](int32 G, const FVector& A, const FVector& Bv)
 		{
@@ -1008,8 +1040,8 @@ void ASHZenRoad::BuildChunk(int32 Chunk)
 			{
 				if (!Include(G)) continue;
 				const int32 H = G + 1;
-				const FVector A = bVerge ? VergeZ(G, L0) : Vertex(G, L0, Lift), Bv = bVerge ? VergeZ(G, L1) : Vertex(G, L1, Lift);
-				const FVector C = bVerge ? VergeZ(H, L0) : Vertex(H, L0, Lift), D = bVerge ? VergeZ(H, L1) : Vertex(H, L1, Lift);
+				const FVector A = bVerge ? VergePos(G, L0) : Vertex(G, L0, Lift), Bv = bVerge ? VergePos(G, L1) : Vertex(G, L1, Lift);
+				const FVector C = bVerge ? VergePos(H, L0) : Vertex(H, L0, Lift), D = bVerge ? VergePos(H, L1) : Vertex(H, L1, Lift);
 				const int32 IA = B.Add(A, NormalAt(G, A, Bv)), IB = B.Add(Bv, NormalAt(G, A, Bv));
 				const int32 IC = B.Add(C, NormalAt(H, C, D)), ID = B.Add(D, NormalAt(H, C, D));
 				B.Quad(IA, IB, IC, ID);
@@ -1026,14 +1058,15 @@ void ASHZenRoad::BuildChunk(int32 Chunk)
 			for (int32 K = -10; K <= 10; ++K) M = FMath::Max(M, FMath::Abs(At(G + K).K));
 			return M > 1.f / 75.f || (At(G).Cliff > 0.5f && M > 1.f / 140.f);
 		};
-		Strip(Marks, -6.f, 6.f, 1.2f, [&](int32 G) { return !NoPassing(G) && G % 3 == 0; }, false);
-		Strip(Marks, -17.f, -7.f, 1.2f, [&](int32 G) { return NoPassing(G); }, false);
-		Strip(Marks, 7.f, 17.f, 1.2f, [&](int32 G) { return NoPassing(G); }, false);
+		Strip(Centre, -6.f, 6.f, 1.2f, [&](int32 G) { return !NoPassing(G) && G % 3 == 0; }, false);
+		Strip(Centre, -17.f, -7.f, 1.2f, [&](int32 G) { return NoPassing(G); }, false);
+		Strip(Centre, 7.f, 17.f, 1.2f, [&](int32 G) { return NoPassing(G); }, false);
 		Strip(Shoulder, -ShoulderOuter, -AsphaltHalf, 0.f, All, false);
 		Strip(Shoulder, AsphaltHalf, ShoulderOuter, 0.f, All, false);
 		// Verges out to 8 m, following the ditch or the foot of the rock cut, over the coarser terrain.
-		for (float L : {-500.f, -600.f, -700.f}) Strip(Verge, L - 100.f, L, 0.f, All, true);
-		for (float L : {500.f, 600.f, 700.f}) Strip(Verge, L, L + 100.f, 0.f, All, true);
+		auto Ground = [&](int32 G) { return !IsBridge(G) && !IsBridge(G + 1); };
+		for (float L : {-500.f, -600.f, -700.f}) Strip(Verge, L - 100.f, L, 0.f, Ground, true);
+		for (float L : {500.f, 600.f, 700.f}) Strip(Verge, L, L + 100.f, 0.f, Ground, true);
 
 		UProceduralMeshComponent* M = NewObject<UProceduralMeshComponent>(this);
 		M->SetupAttachment(GetRootComponent());
@@ -1049,7 +1082,9 @@ void ASHZenRoad::BuildChunk(int32 Chunk)
 		M->CreateMeshSection_LinearColor(2, Shoulder.V, Shoulder.T, Shoulder.N, Shoulder.UV, Shoulder.C, Shoulder.Tan, true);
 		M->SetMaterial(2, ShoulderMat);
 		M->CreateMeshSection_LinearColor(3, Verge.V, Verge.T, Verge.N, Verge.UV, Verge.C, Verge.Tan, true);
-		M->SetMaterial(3, GroundMat);
+		M->SetMaterial(3, VergeMat ? VergeMat.Get() : GroundMat.Get());
+		M->CreateMeshSection_LinearColor(4, Centre.V, Centre.T, Centre.N, Centre.UV, Centre.C, Centre.Tan, false);
+		M->SetMaterial(4, CentreMat ? CentreMat.Get() : MarksMat.Get());
 		Out.Parts.Add(M);
 	}
 
@@ -1059,6 +1094,94 @@ void ASHZenRoad::BuildChunk(int32 Chunk)
 		for (int32 G = G0; G <= G1; ++G) Box += FVector2D(At(G).P);
 		MakeNearGrid(Box.ExpandBy(6000.0), NearReach + 500.f, NG);
 	}
+	DressChunk(G0, G1, Out, R, NG);
+
+	// --- posts and reflectors, guardrails, rock-cut collision, chevrons
+	{
+		UInstancedStaticMeshComponent* Posts = NewISM(SHAssets::Cube(), PostMat, false, false, Out.Parts);
+		UInstancedStaticMeshComponent* Red = NewISM(SHAssets::Cube(), RedMat, false, false, Out.Parts);
+		UInstancedStaticMeshComponent* White = NewISM(SHAssets::Cube(), WhiteMat, false, false, Out.Parts);
+		UInstancedStaticMeshComponent* Chevrons = NewISM(SHAssets::Cube(), ChevronMat, false, false, Out.Parts);
+		UInstancedStaticMeshComponent* Beams = NewISM(SHAssets::Cube(), RailMat, false, true, Out.Parts);
+		UInstancedStaticMeshComponent* RailPosts = NewISM(SHAssets::Cube(), RailPostMat, false, false, Out.Parts);
+		UInstancedStaticMeshComponent* Barriers = NewISM(SHAssets::Cube(), HiddenMat, true, false, Out.Parts);
+		Barriers->SetHiddenInGame(true);
+		for (int32 G = G0; G < G1; ++G)
+		{
+			const FSample& S = At(G);
+			const bool bBridge = IsBridge(G);
+			if (G % 12 == 0 && !bBridge)
+			{
+				for (int32 Side = -1; Side <= 1; Side += 2)
+				{
+					if (RailAt(G, Side)) continue;   // the guardrail carries the reflectors here
+					const float Lat = Side * 600.f;
+					const FVector Base3 = S.P + Right3(G) * Lat + FVector(0, 0, ProfileZ(Lat));
+					Posts->AddInstance(FTransform(FRotator(0, YawOf(G), 0), Base3 + FVector(0, 0, 45.f), FVector(0.1f, 0.1f, 1.f)), true);
+					const FVector RP = Base3 + FVector(0, 0, 80.f) - Tan3(G) * 5.5f;
+					(Side == DriveSide && !bWhiteReflectors ? Red : White)->AddInstance(FTransform(FRotator(0, YawOf(G), 0), RP, FVector(0.02f, 0.07f, 0.14f)), true);
+				}
+			}
+			for (int32 Side = -1; Side <= 1; Side += 2)
+			{
+				if (!RailAt(G, Side)) continue;
+				const float RL = Side * GuardrailLat;
+				auto AtRail = [&](int32 K, float Up) { return At(K).P + Right3(K) * RL + FVector(0, 0, ProfileZ(RL) + Up); };
+				RailPosts->AddInstance(FTransform(FRotator(0, YawOf(G), 0), AtRail(G, 35.f) + Right3(G) * (12.f * Side), FVector(0.10f, 0.14f, 0.95f)), true);
+				if (RailAt(G + 1, Side))
+				{
+					const FVector A = AtRail(G, 70.f), Bv = AtRail(G + 1, 70.f);
+					const FVector Dir = Bv - A;
+					const FRotator Rot = Dir.Rotation();
+					Beams->AddInstance(FTransform(Rot, (A + Bv) * 0.5f, FVector(Dir.Size() / 100.f + 0.02f, 0.05f, 0.32f)), true);
+					// W-beam: two ridges stand out from the face towards the road, leaving a groove in shadow between them.
+					for (const float Dz : {-8.5f, 8.5f})
+					{
+						Beams->AddInstance(FTransform(Rot, (A + Bv) * 0.5f + FVector(0, 0, Dz) - Right3(G) * (3.5f * Side), FVector(Dir.Size() / 100.f + 0.02f, 0.05f, 0.11f)), true);
+					}
+					Barriers->AddInstance(FTransform(Rot, (A + Bv) * 0.5f + Right3(G) * (15.f * Side) - FVector(0, 0, 10.f), FVector(Dir.Size() / 100.f + 0.05f, 0.3f, 1.4f)), true);
+					if (G % 12 == 0)
+					{
+						(Side == DriveSide && !bWhiteReflectors ? Red : White)->AddInstance(FTransform(FRotator(0, YawOf(G), 0), A + FVector(0, 0, 2.f) - Right3(G) * (4.f * Side), FVector(0.02f, 0.07f, 0.10f)), true);
+					}
+				}
+			}
+			if (S.Cliff >= 0.5f && S.WallH >= 8.f)
+			{
+				const FVector A = S.P - Right3(G) * 820.f, Bv = At(G + 1).P - Right3(G + 1) * 820.f;
+				const FVector Dir = Bv - A;
+				Barriers->AddInstance(FTransform(Dir.Rotation(), (A + Bv) * 0.5f + FVector(0, 0, 150.f), FVector(Dir.Size() / 100.f + 0.05f, 0.6f, 4.f)), true);
+			}
+			if (G % 5 == 0 && FMath::Abs(S.K) >= ChevronCurvature && !bBridge)
+			{
+				// On the outside of the bend.
+				const float Lat = -FMath::Sign(S.K) * (RailAt(G, S.K > 0.f ? -1 : 1) ? 660.f : 720.f);
+				const FVector Base3 = S.P + Right3(G) * Lat + FVector(0, 0, ProfileZ(Lat));
+				Posts->AddInstance(FTransform(FRotator(0, YawOf(G), 0), Base3 + FVector(0, 0, 60.f), FVector(0.08f, 0.08f, 1.3f)), true);
+				Chevrons->AddInstance(FTransform(FRotator(0, YawOf(G), 0), Base3 + FVector(0, 0, 135.f) - Tan3(G) * 6.f, FVector(0.04f, 0.9f, 0.6f)), true);
+			}
+		}
+	}
+	ChunkMs += (FPlatformTime::Seconds() - T0) * 1000.0;
+	++ChunksBuilt;
+}
+
+bool ASHZenRoad::RailAt(int32 G, int32 Side) const
+{
+	const FSample& S = At(G);
+	return Side > 0 && S.Cliff + 0.8f * S.Shelf > 0.45f;
+}
+
+float ASHZenRoad::VergeZ(int32 G, float Lat) const
+{
+	const FSample& S = At(G);
+	return CrossSection(Lat, S.Cliff, S.Shelf, S.WallH, S.DropH) - 6.f;
+}
+
+void ASHZenRoad::DressChunk(int32 G0, int32 G1, FChunk& Out, FRandomStream& R, const FNearGrid& NG)
+{
+	auto Right3 = [&](int32 G) { const FVector2D V = At(G).R(); return FVector(V.X, V.Y, 0.0); };
+	auto Tan3 = [&](int32 G) { const FVector2D V = At(G).T; return FVector(V.X, V.Y, 0.0); };
 	auto Ground = [&](double X, double Y) { return GroundZ(NG, X, Y); };
 	auto Slope = [&](double X, double Y)
 	{
@@ -1082,12 +1205,7 @@ void ASHZenRoad::BuildChunk(int32 Chunk)
 		UInstancedStaticMeshComponent* Plants = PlantMesh ? NewISM(PlantMesh, nullptr, false, false, Out.Parts) : nullptr;
 		UInstancedStaticMeshComponent* Trunks = NewISM(SHAssets::Cylinder(), TrunkMat, true, false, Out.Parts);
 		Trunks->SetHiddenInGame(true);
-		for (UInstancedStaticMeshComponent* C : {Conifers, Broadleaf, Shrubs, Plants})
-		{
-			if (!C) continue;
-			C->SetWorldPositionOffsetDisableDistance(4000);
-			C->ShadowCacheInvalidationBehavior = EShadowCacheInvalidationBehavior::Rigid;
-		}
+		for (UInstancedStaticMeshComponent* C : {Conifers, Broadleaf, Shrubs, Plants}) SetupTreeISM(C);
 		if (Plants) Plants->SetCullDistances(5000, 7000);
 		if (Shrubs) Shrubs->SetCullDistances(15000, 20000);
 		auto Height = [](UStaticMesh* M) { return M ? FMath::Max(float(M->GetBoundingBox().GetSize().Z), 1.f) : 1.f; };
@@ -1098,6 +1216,7 @@ void ASHZenRoad::BuildChunk(int32 Chunk)
 		{
 			const float D = RoadDist(X, Y);
 			if (D < MinRoad || Slope(X, Y) > 0.95f) return;
+			if (R.FRand() > NearTreeKeep) return;
 			const float Z = Ground(X, Y);
 			const bool bBroad = Broadleaf && R.FRand() < BroadShare;
 			const float Target = bBroad ? R.FRandRange(1000.f, 1700.f) : R.FRandRange(1300.f, 2500.f);
@@ -1180,66 +1299,6 @@ void ASHZenRoad::BuildChunk(int32 Chunk)
 		}
 	}
 
-	// --- posts and reflectors, guardrails, rock-cut collision, chevrons
-	{
-		UInstancedStaticMeshComponent* Posts = NewISM(SHAssets::Cube(), PostMat, false, false, Out.Parts);
-		UInstancedStaticMeshComponent* Red = NewISM(SHAssets::Cube(), RedMat, false, false, Out.Parts);
-		UInstancedStaticMeshComponent* White = NewISM(SHAssets::Cube(), WhiteMat, false, false, Out.Parts);
-		UInstancedStaticMeshComponent* Chevrons = NewISM(SHAssets::Cube(), ChevronMat, false, false, Out.Parts);
-		UInstancedStaticMeshComponent* Beams = NewISM(SHAssets::Cube(), RailMat, false, true, Out.Parts);
-		UInstancedStaticMeshComponent* RailPosts = NewISM(SHAssets::Cube(), RailPostMat, false, false, Out.Parts);
-		UInstancedStaticMeshComponent* Barriers = NewISM(SHAssets::Cube(), HiddenMat, true, false, Out.Parts);
-		Barriers->SetHiddenInGame(true);
-		auto Rail = [&](int32 G) { const FSample& S = At(G); return S.Cliff + 0.8f * S.Shelf > 0.45f; };
-		for (int32 G = G0; G < G1; ++G)
-		{
-			const FSample& S = At(G);
-			if (G % 12 == 0)
-			{
-				for (int32 Side = -1; Side <= 1; Side += 2)
-				{
-					if (Side == 1 && Rail(G)) continue;   // the guardrail carries the reflectors here
-					const float Lat = Side * 600.f;
-					const FVector Base3 = S.P + Right3(G) * Lat + FVector(0, 0, ProfileZ(Lat));
-					Posts->AddInstance(FTransform(FRotator(0, YawOf(G), 0), Base3 + FVector(0, 0, 45.f), FVector(0.1f, 0.1f, 1.f)), true);
-					const FVector RP = Base3 + FVector(0, 0, 80.f) - Tan3(G) * 5.5f;
-					(Side == DriveSide ? Red : White)->AddInstance(FTransform(FRotator(0, YawOf(G), 0), RP, FVector(0.02f, 0.07f, 0.14f)), true);
-				}
-			}
-			if (Rail(G))
-			{
-				auto AtRail = [&](int32 K, float Up) { return At(K).P + Right3(K) * GuardrailLat + FVector(0, 0, ProfileZ(GuardrailLat) + Up); };
-				RailPosts->AddInstance(FTransform(FRotator(0, YawOf(G), 0), AtRail(G, 35.f) + Right3(G) * 12.f, FVector(0.10f, 0.14f, 0.95f)), true);
-				if (Rail(G + 1))
-				{
-					const FVector A = AtRail(G, 70.f), Bv = AtRail(G + 1, 70.f);
-					const FVector Dir = Bv - A;
-					const FRotator Rot = Dir.Rotation();
-					Beams->AddInstance(FTransform(Rot, (A + Bv) * 0.5f, FVector(Dir.Size() / 100.f + 0.02f, 0.05f, 0.32f)), true);
-					Barriers->AddInstance(FTransform(Rot, (A + Bv) * 0.5f + Right3(G) * 15.f - FVector(0, 0, 10.f), FVector(Dir.Size() / 100.f + 0.05f, 0.3f, 1.4f)), true);
-					if (G % 12 == 0)
-					{
-						(DriveSide > 0.f ? Red : White)->AddInstance(FTransform(FRotator(0, YawOf(G), 0), A + FVector(0, 0, 2.f) - Right3(G) * 4.f, FVector(0.02f, 0.07f, 0.10f)), true);
-					}
-				}
-			}
-			if (S.Cliff >= 0.5f && S.WallH >= 8.f)
-			{
-				const FVector A = S.P - Right3(G) * 820.f, Bv = At(G + 1).P - Right3(G + 1) * 820.f;
-				const FVector Dir = Bv - A;
-				Barriers->AddInstance(FTransform(Dir.Rotation(), (A + Bv) * 0.5f + FVector(0, 0, 150.f), FVector(Dir.Size() / 100.f + 0.05f, 0.6f, 4.f)), true);
-			}
-			if (G % 5 == 0 && FMath::Abs(S.K) >= 1.f / 190.f)
-			{
-				const float Lat = -FMath::Sign(S.K) * (S.K > 0.f && S.Cliff > 0.5f ? 660.f : 720.f);
-				const FVector Base3 = S.P + Right3(G) * Lat + FVector(0, 0, ProfileZ(Lat));
-				Posts->AddInstance(FTransform(FRotator(0, YawOf(G), 0), Base3 + FVector(0, 0, 60.f), FVector(0.08f, 0.08f, 1.3f)), true);
-				Chevrons->AddInstance(FTransform(FRotator(0, YawOf(G), 0), Base3 + FVector(0, 0, 135.f) - Tan3(G) * 6.f, FVector(0.04f, 0.9f, 0.6f)), true);
-			}
-		}
-	}
-	ChunkMs += (FPlatformTime::Seconds() - T0) * 1000.0;
-	++ChunksBuilt;
 }
 
 // ---------------------------------------------------------------------------------------------
@@ -1255,12 +1314,7 @@ void ASHZenRoad::BuildForest(const FIntPoint& Cell)
 	FRandomStream R(Cell.X * 92821 + Cell.Y * 68917 + 5);
 	UInstancedStaticMeshComponent* Conifers = NewISM(ConiferMesh, nullptr, false, true, Out.Parts);
 	UInstancedStaticMeshComponent* Broadleaf = BroadleafMesh ? NewISM(BroadleafMesh, nullptr, false, true, Out.Parts) : nullptr;
-	for (UInstancedStaticMeshComponent* C : {Conifers, Broadleaf})
-	{
-		if (!C) continue;
-		C->SetWorldPositionOffsetDisableDistance(4000);
-		C->ShadowCacheInvalidationBehavior = EShadowCacheInvalidationBehavior::Rigid;
-	}
+	for (UInstancedStaticMeshComponent* C : {Conifers, Broadleaf}) SetupTreeISM(C);
 	const float ConiferH = FMath::Max(float(ConiferMesh->GetBoundingBox().GetSize().Z), 1.f);
 	const float BroadleafH = BroadleafMesh ? FMath::Max(float(BroadleafMesh->GetBoundingBox().GetSize().Z), 1.f) : 1.f;
 	// Dense on the lower slopes, thinning towards the tops and on the valley floor.

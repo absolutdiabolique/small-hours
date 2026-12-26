@@ -6,8 +6,9 @@ meant to be about 240 miles; this prototype is one 5-mile stage of it, from time
 to *TC3 The Pass*. It follows the §17 prototype plan: one rest stop, cockpit camera and dashboard, fatigue model (sped up),
 microsleeps / tunnel vision / darkness, naps, coffee, checkpoints and resets, and the guaranteed-crash
 sequence. On top of that: body symptoms and perception slips as fatigue grows, rain and fog banks,
-sparse oncoming traffic and a broken-down car, a car radio, the ghost of your best run, and an
-endless Zen drive on procedural roads.
+sparse oncoming traffic and a broken-down car, a car radio, the ghost of your best run, an
+endless Zen drive on procedural roads, and a daytime story mode on two real roads (Big Sur's coast
+highway and Lake Tahoe's east shore) built from public map, elevation and land-cover data.
 
 The environment uses the engine's own systems:
 - **Terrain**: a real **Landscape** in the map `/Game/Maps/NightRoad`, 8.7 × 3.1 km at 2 m per vertex,
@@ -68,8 +69,8 @@ below before you open the map, or the forest will be missing.
 | Pause (reset to checkpoint, restart, settings) | Esc | Start |
 | Brightness | [ / ] | |
 | Debug readout, fatigue ±10, clock +15 min | F1, F2 / F3, F8 | |
-| On the title screen: Zen drive | Z | Y |
-| Zen drive: back on the road | R | X |
+| On the title screen: Zen drive, story mode | Z, S | Y, X |
+| Zen drive and story mode: back on the road | R | X |
 
 The car is left-hand drive and keeps right. To switch to right-hand drive keeping left, set
 `ASHRoad::DriveSide` to `-1` and `DriverY` in `SHCarPawn.cpp` to `38`. There is no HUD. Speed, revs,
@@ -306,6 +307,126 @@ Or start straight into it with `-shzen`:
   Building runs on the game thread within a 4 ms budget per frame, with ParallelFor for the terrain
   heights. A terrain tile takes about 1 ms and a stretch of road about 2 ms.
 
+## Story mode: real roads by day
+
+Press **S** on the title screen (gamepad **X**) for the chapter list. Or start straight into a chapter
+with `-shstory=bigsur` or `-shstory=tahoe`:
+
+```bash
+"/Users/Shared/Epic Games/UE_5.9/Engine/Binaries/Mac/UnrealEditor.app/Contents/MacOS/UnrealEditor" "$PWD/smallhours.uproject" -game -windowed -ResX=1600 -ResY=900 -shstory=bigsur
+```
+
+Each chapter is a daytime drive along a real stretch of road, built from public geographic data:
+
+| Chapter | Road | From → to | Length | When |
+|---|---|---|---|---|
+| One · *The Coast Road* | CA 1, the Cabrillo Highway, Big Sur | Rocky Point → the terrace below Point Sur | 7.7 mi | 20 September, 5:36 pm |
+| Two · *The East Shore* | NV SR 28, Lake Tahoe | just south of Incline Village → above Secret Harbor | 5.5 mi | 14 July, 10:15 am |
+
+- **What's real**:
+  - the road's line and its grades;
+  - the terrain, from 5 m elevation data near the road and 60 m out to 30 km: the coast range, the far
+    shore of the lake;
+  - what grows where, from 10 m land cover: forest, scrub, grass, bare granite, the beaches;
+  - the bridges and their heights: Rocky Creek and Bixby Creek as open-spandrel concrete arches, the
+    Little Sur River on piers;
+  - the creeks, vista points, coves and headlands, which are named as you pass them;
+  - the Pacific and Lake Tahoe at their real levels.
+
+  The sun stands where it really would over that road at that date and time (NOAA's solar position
+  formulas): low in the west over the sea at Big Sur, high in the east at Tahoe. The camera's exposure
+  follows the sun's strength.
+- **What's made up**: the trees and shrubs (the vegetation meshes, placed by land-cover class), the lake
+  bed (the elevation data stops at the water, so its depth is shaped from the distance to shore), the
+  Point Sur light station (a simple stand-in), and the road furniture.
+- **The rules**: as in Zen drive, there's no fatigue, no fuel use and no crashing, and **R** puts you
+  back on the road. The headlights are off (**L** for the main beam). The chapter ends at the finish
+  line with your time and average speed. Your best time for each chapter is saved and shown in the
+  chapter list. From the finish card you can go on to the next chapter, drive it again, pick another,
+  or go back to the night trial.
+
+### Building the routes
+
+`Tools/routes/build_routes.py` builds `Content/Routes/<id>.shroute`, which `ASHRouteRoad` loads. The files are
+in the repository, so you only need this to change a route or add one. It needs a Python with numpy
+and Pillow, takes about a minute per route, and caches its downloads in `Saved/RouteCache`:
+
+```bash
+python3 -m venv /tmp/geo && /tmp/geo/bin/pip install numpy pillow
+/tmp/geo/bin/python Tools/routes/build_routes.py            # or: ... build_routes.py tahoe
+```
+
+- **Road**: OpenStreetMap through the Overpass API. It takes the ways of the route's highway number
+  (`ref`), joins them into one line between the route's start and end points, smooths it, and samples
+  it every 4 m. Bridges come from the ways tagged `bridge`, and named places within reach of the road
+  from nodes and areas tagged as beaches, peaks, capes, bays, viewpoints and so on.
+- **Terrain**: AWS Terrain Tiles (Terrarium PNGs, mostly USGS 3DEP lidar here). Zoom 15 (about 5 m)
+  for a 1.6 km corridor around the road, zoom 12 (about 60 m) for the far grid. The road's own
+  height is the terrain averaged across the carriageway, smoothed, and kept within the route's
+  grade limit, and the game cuts and fills the ground to it.
+- **Land cover**: ESA WorldCover 2021 (10 m), read in place from its public cloud-optimised GeoTIFFs
+  with HTTP range requests, so only the tiles needed are downloaded.
+- **Adding a route**: add an entry to `ROUTES` (highway ref, bounding box, start and end points,
+  water level, biome) and a chapter in `SHStory.h`.
+
+The ground, stone and water materials (`M_SH_Terrain`, `M_SH_Stone`, `M_SH_Water`) come from
+`Scripts/sh_build_route_materials.py`; run it like the other build scripts (step 6 of *Rebuilding the
+world*). They use only engine textures:
+- **Ground**: the route's vertex colours carry the land-cover colour. On top of that:
+  - soft blotches at 2.5 m, 7 m and 23 m, which also tilt the normal like a bumpy surface, so slopes
+    catch a low sun;
+  - the moss texture's grain up close;
+  - macro variation that drifts the hue;
+  - lichen-spotted stone on the steep faces of road cuts and crags.
+- **Stone**: the same stone texture, projected from all three axes. It covers the boulders, the bridges'
+  weathered concrete and the galvanized guardrails (whose beams have the two ridges of a W-beam).
+- **Water**: depth colour from the vertex colours, three layers of panning ripples, and surf along
+  the shore.
+
+Two fixes in the road's shaping of the ground (`ASHRouteRoad::GroundZ`):
+- the top of a cut and the foot of a fill are rounded, so the crease never zigzags along the terrain
+  mesh;
+- where the ground falls away beside the road, the lip of natural ground the road's smoothing leaves
+  a little above it is graded off, as a real road would be. At Hurricane Point that lip had hidden the
+  sea.
+
+**Data attribution**: road and places © OpenStreetMap contributors (ODbL); terrain from the AWS
+Terrain Tiles (USGS 3DEP and others); land cover © ESA WorldCover 2021 (CC BY 4.0). The chapter's
+title card shows this line too.
+
+### Frame rate
+
+The aim is 60 fps at 1080p on this Mac (Apple M6, 12-core GPU). What it took:
+
+- **Roadside trees**: close-up foliage is the GPU's biggest cost. Nanite's hardware rasterizer draws
+  every layer of leaf cards, opaque or not. The first 40 m of roadside had been planted about 25
+  times as densely as the forest beyond it. Now the share of roadside spots that get a tree is 35% at
+  Tahoe (an open Jeffrey pine forest), 55% at Big Sur and 45% in Zen drive. In Tahoe that alone took
+  the tree rasterizing from 8.7 to about 3 ms. The night stage keeps its verge row of trees (8.6–17.6 m
+  from the road, where the headlights fall) at 60% of what it was and the rows behind it at 64%.
+- **TSR history at 100%** (`Config/DefaultScalability.ini`). The Epic anti-aliasing level keeps a 200%
+  history, a 4K buffer behind a 1080p image. That saves about 1.5–2 ms.
+- **Dynamic resolution** (`r.DynamicRes.*` in `DefaultEngine.ini`): TSR renders at whatever resolution
+  fits the frame into 16.6 ms, between 55% and native. Quiet stretches get the sharper image.
+- **Volumetric fog**: no conservative-depth pre-pass, and a coarser grid (12 px cells, 96 slices). That
+  saves about 2 ms, with no visible change to the fog banks or the headlight beams.
+- **Textures on runtime meshes**: the terrain, water and road meshes built in code give the texture
+  streamer nothing to go on, so their textures had stayed at the lowest mips. They're now held at full
+  resolution (`SHAssets::KeepTexturesResident`, a few MB). That costs no frame time and sharpens the
+  road and ground in every mode.
+
+Measured at 1920×1080 in the editor's `-game` mode (a packaged Shipping build is a little faster):
+
+| Mode | Average fps | GPU time per frame | TSR's render resolution | Notes |
+|---|---|---|---|---|
+| Story: Big Sur | 61 | 15.0 ms | 71% | 3 km drive at the advisory speed |
+| Story: Lake Tahoe | 62 | 15.3 ms | 58% | the same |
+| Zen drive | 59 | 15.2 ms | 62% | the slowest 2 s: 50 fps |
+| Night trial (`-shautotest`) | 61 | 16.0 ms | 67% | 53–55 in the opening forest, 43–51 in the crash sequence |
+
+Another heavy job ran on the machine during some of these runs, so they are slightly pessimistic. Every
+drive logs a few single frames of up to 0.1 s, as new stretches of road and terrain are built.
+
 ## Rebuilding the world
 
 Run these with the editor closed. Each one opens the editor, does its work, saves and quits.
@@ -338,6 +459,12 @@ Run these with the editor closed. Each one opens the editor, does its work, save
    "/Users/Shared/Epic Games/UE_5.9/Engine/Binaries/Mac/UnrealEditor.app/Contents/MacOS/UnrealEditor" "$PWD/smallhours.uproject" "-ExecCmds=py $PWD/Scripts/sh_build_car_materials.py" -SHQuit
    ```
    Without it the car falls back to flat-colour materials.
+
+6. The story-mode materials (`M_SH_Terrain`, `M_SH_Stone`, `M_SH_Water`), under a minute:
+   ```bash
+   "/Users/Shared/Epic Games/UE_5.9/Engine/Binaries/Mac/UnrealEditor.app/Contents/MacOS/UnrealEditor" "$PWD/smallhours.uproject" "-ExecCmds=py $PWD/Scripts/sh_build_route_materials.py" -SHQuit
+   ```
+   Without them the routes fall back to the night stage's ground and flat colours.
 
 `-ExecCmds` doesn't cope with spaces in the script path. If the project path has spaces (this one
 does), copy the script to a path without spaces first. Use `-ExecCmds`, not `-ExecutePythonScript`:
@@ -435,6 +562,33 @@ about 2.5 minutes and covers about 30 km, with the last few kilometres at dawn. 
 `SH_Z*_drive` screenshots. Every 2 s it logs `zentest` lines: frame rate and the worst frame,
 lane position and surface, plus streaming stats (road generated, chunks, tiles, instances, build times).
 
+`-shstory=<bigsur|tahoe> -shroutetest` surveys a story chapter on autopilot, then quits after about
+3 minutes. It saves screenshots (`SH_R*`):
+- the chapter menu and the title card;
+- the start, ahead and to the right;
+- 90 m before each bridge;
+- each vista point and bay;
+- the finish card.
+
+Then it drives 3 km at the road's advisory speed and logs `routetest: frame time` (game, render and GPU
+time per frame, and the dynamic resolution's average) and `routetest: drove` (average fps, worst
+frame, road stats). Last, it crosses the finish line and checks the finish card.
+
+Options for that test:
+- `-shperf` skips the screenshots and just times the drive.
+- `-shprofilegpu` dumps a `ProfileGPU` breakdown to the log 25 s into the drive. With `-shzen
+  -shautotest` it dumps one 40 s in. With the night trial's `-shautotest` it dumps two: at 10 s (the
+  forest) and at 70 s (the crash).
+- `-shtreecull=<m>` culls trees beyond that distance.
+- `-shneartrees=<0..1>` sets the share of roadside spots that get a tree.
+- `-shdayev=<ev>` offsets the daytime exposure.
+
+`-shnoveg=<letters>` leaves vegetation out of the night stage, to find where frame time goes: `n` the
+roadside rows, `f` the forest beyond, `p` the low plants, `s` the shrubs.
+
+The night trial's `-shautotest` and Zen's `-shzen -shautotest` log the same frame times every 2 s
+(`autotest frames`, `zentest frames`).
+
 ## Project changes made for the prototype
 
 - `smallhours.uproject`: enables ProceduralMeshComponent, Procedural Vegetation Editor (which brings
@@ -448,12 +602,21 @@ lane position and surface, plus streaming stats (road generated, chunks, tiles, 
   - `[SystemSettings]`: `r.Nanite.MaxPixelsPerEdge=2` and
     `r.Shadow.Virtual.ResolutionLodBiasDirectional=1.5`. Rasterizing the Nanite trees, and their
     shadows, is most of the frame in the forest. These two took it from about 30 to about 50 fps.
+  - `[SystemSettings]`, dynamic resolution (`r.DynamicRes.OperationMode=2`, a 16.6 ms budget, from 55% to
+    100%): TSR renders at whatever resolution keeps the frame at 60 fps. Also
+    `r.VolumetricFog.ConservativeDepth=0` (the volumetric fog's depth pre-pass cost about 1.5 ms here
+    and saved nothing) and a coarser fog grid (`GridPixelSize=12`, `GridSizeZ=96`).
+- `Config/DefaultScalability.ini`: TSR history at 100% of the output (Epic quality keeps 200%), about
+  1.5–2 ms a frame.
+- `Config/DefaultGame.ini` also stages `Content/Routes` (the story routes, plain files the game reads
+  at runtime) into the packaged build.
 - `Config/DefaultInput.ini`: legacy `PlayerInput` / `InputComponent`; input is read directly in
   `ASHPlayerController`.
 - Backups of the original three files are in `Saved/*.bak`.
 - `Config/DefaultGame.ini`: packaging settings. Shipping by default, the map, and the folders the
   game loads by path at runtime (the cooker can't see those references), so they are always cooked.
-- `smallhours.Build.cs`: `bUseUnity = false`. Each source file keeps small helpers (`Smooth`, `Fbm`, ...)
+- `smallhours.Build.cs`: `Json` (route files), `RenderCore` and `RHI` (frame timings in the self-tests).
+  `bUseUnity = false`. Each source file keeps small helpers (`Smooth`, `Fbm`, ...)
   in an anonymous namespace, which clash when a unity build pastes the files together, as a Shipping
   build does.
 
@@ -494,8 +657,9 @@ Things that only break in a cooked build:
 - Buildings and road furniture are still primitive shapes.
 - The vegetation meshes are big on disk: the conifer's source asset is about 1.5 GB. Raise
   `FOLIAGE_THINNING` in `Scripts/sh_build_vegetation.py` to make them smaller.
-- Frame rate at 1280×720 on this Mac: about 45–50 fps in the forest, 65–90 on the ledges, and
-  about 40 in the forest at dawn.
+- Frame rate at 1920×1080 on this Mac: about 60 fps on average in every mode, by letting the render
+  resolution fall as low as 55% (see *Frame rate* under *Story mode*). The night stage's opening forest
+  runs at 53–55 fps, and the crash sequence dips into the 40s.
 - Zen drive: building happens on the game thread, so a frame that builds a lot (a jump, *Back on
   the road*) stalls briefly. Coarse terrain tiles show small cracks against finer ones on steep rock,
   hidden by skirts. Terrain more than 14 km back along the road loses the road's cut if it is rebuilt.
@@ -524,6 +688,8 @@ Things that only break in a cooked build:
 | `SHPhantoms` | perception slips: eyes, the figure, headlights, signs, the passenger, knocks, alarm, clock |
 | `SHRoad` | the stage: layout from bend tables (forest / ledge / mountainside sections), road mesh, terrain heights (road cross-sections blended into the far mountains), vegetation and rock placement, guardrails, rest stop, time controls, road queries and advisory speeds |
 | `SHZenRoad` | Zen drive: endless self-avoiding road generator, streamed terrain quadtree, per-stretch road meshes, vegetation and furniture |
+| `SHRouteRoad` | story mode's real roads: loads a `.shroute` file (road line, bridges, places, terrain grids, land cover) into the Zen road's streaming, and adds the cut-and-fill ground, land-cover colours and planting, water, bridges and landmarks |
+| `SHStory.h` | the story chapters: route, title, date and time of day, haze, text |
 | `SHRoadMath.h` | road cross-section, ground profiles and noise shared by the stage and the Zen road |
 | `SHSkyDirector` | moon, sun/dawn, sky atmosphere, volumetric clouds, sky light, fog and fog banks, the star map (drawn at load), rain cloud |
 | `SHTraffic` | oncoming cars: the stage's schedule and Zen's, driving the other lane, braking and the horn, main-beam flashes, glare and the pass-by sound levels; the broken-down car and its hazards |

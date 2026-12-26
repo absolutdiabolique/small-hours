@@ -1,6 +1,11 @@
 #include "SHGameMode.h"
 #include "SHRoad.h"
 #include "SHZenRoad.h"
+#include "SHRouteRoad.h"
+#include "SHStory.h"
+#include "RenderTimer.h"
+#include "DynamicRHI.h"
+#include "DynamicResolutionState.h"
 #include "SHPhantoms.h"
 #include "SHSymptoms.h"
 #include "SHCarPawn.h"
@@ -47,6 +52,34 @@ namespace
 	};
 }
 
+namespace
+{
+	// Frame timing for the self-tests: where each frame's time goes (game thread, render thread, GPU).
+	struct FSHFrameStats
+	{
+		double GT = 0.0, RT = 0.0, GPU = 0.0, Worst = 0.0, Res = 0.0;
+		int32 N = 0;
+		void Add(float Dt)
+		{
+			FDynamicResolutionStateInfos Infos;
+			GEngine->GetDynamicResolutionCurrentStateInfos(Infos);
+			Res += Infos.Status == EDynamicResolutionStatus::Enabled ? Infos.ResolutionFractionApproximations[GDynamicPrimaryResolutionFraction] : 0.f;
+			GT += FPlatformTime::ToMilliseconds(GGameThreadTime);
+			RT += FPlatformTime::ToMilliseconds(GRenderThreadTime);
+			GPU += FPlatformTime::ToMilliseconds(RHIGetGPUFrameCycles());
+			Worst = FMath::Max(Worst, double(Dt) * 1000.0);
+			++N;
+		}
+		FString Str() const
+		{
+			const double K = 1.0 / FMath::Max(N, 1);
+			return FString::Printf(TEXT("game %.1f ms  render %.1f ms  gpu %.1f ms  res %.0f%%"), GT * K, RT * K, GPU * K, Res * K * 100.0);
+		}
+		void Reset() { *this = FSHFrameStats(); }
+	};
+	FSHFrameStats GFrameStats;
+}
+
 ASHGameMode::ASHGameMode()
 {
 	PrimaryActorTick.bCanEverTick = true;
@@ -91,6 +124,30 @@ void ASHGameMode::InitGame(const FString& MapName, const FString& Options, FStri
 	}
 	bZen = UGameplayStatics::HasOption(Options, TEXT("zen")) || (FParse::Param(FCommandLine::Get(), TEXT("shzen")) && !UGameplayStatics::HasOption(Options, TEXT("stage")));
 	MasterClock = bZen ? ZenStartClock : StartClock;
+	// Story mode: "?story=<route>" from the chapter menu, or -shstory=<route> on the command line.
+	FString StoryRoute = UGameplayStatics::ParseOption(Options, TEXT("story"));
+	if (StoryRoute.IsEmpty() && !UGameplayStatics::HasOption(Options, TEXT("stage")) && !UGameplayStatics::HasOption(Options, TEXT("zen")))
+	{
+		FParse::Value(FCommandLine::Get(), TEXT("shstory="), StoryRoute);
+	}
+	StoryChapter = StoryRoute.IsEmpty() ? INDEX_NONE : SHStory::Find(StoryRoute);
+	if (StoryChapter != INDEX_NONE)
+	{
+		bStory = true;
+		bZen = false;
+		MasterClock = SHStory::Chapters()[StoryChapter].LocalHours * 3600.0;
+		bRouteTest = FParse::Param(FCommandLine::Get(), TEXT("shroutetest"));
+	}
+}
+
+const FSHChapter* ASHGameMode::GetChapter() const
+{
+	return StoryChapter != INDEX_NONE ? &SHStory::Chapters()[StoryChapter] : nullptr;
+}
+
+ASHRouteRoad* ASHGameMode::GetRoute() const
+{
+	return Cast<ASHRouteRoad>(Road);
 }
 
 void ASHGameMode::EnsureWorld()
@@ -100,15 +157,24 @@ void ASHGameMode::EnsureWorld()
 	{
 		FActorSpawnParameters SP;
 		SP.SpawnCollisionHandlingOverride = ESpawnActorCollisionHandlingMethod::AlwaysSpawn;
-		if (bZen)
+		if (bZen || bStory)
 		{
-			// The Zen road makes its own ground as it goes: the stage's Landscape stays out of the way.
+			// The Zen and story roads make their own ground as they go: the stage's Landscape stays out of the way.
 			for (TActorIterator<ALandscapeProxy> It(W); It; ++It)
 			{
 				It->SetActorHiddenInGame(true);
 				It->SetActorEnableCollision(false);
 			}
-			Road = W->SpawnActor<ASHZenRoad>(FVector::ZeroVector, FRotator::ZeroRotator, SP);
+			if (bStory)
+			{
+				ASHRouteRoad* Route = W->SpawnActor<ASHRouteRoad>(FVector::ZeroVector, FRotator::ZeroRotator, SP);
+				Route->RouteId = SHStory::Chapters()[StoryChapter].Route;
+				Road = Route;
+			}
+			else
+			{
+				Road = W->SpawnActor<ASHZenRoad>(FVector::ZeroVector, FRotator::ZeroRotator, SP);
+			}
 		}
 		else
 		{
@@ -116,8 +182,8 @@ void ASHGameMode::EnsureWorld()
 		}
 		Road->Build();
 		Sky = W->SpawnActor<ASHSkyDirector>(FVector::ZeroVector, FRotator::ZeroRotator, SP);
-		if (!bZen) Phantoms = W->SpawnActor<ASHPhantoms>(FVector::ZeroVector, FRotator::ZeroRotator, SP);
-		if (!bZen) Ghost = W->SpawnActor<ASHGhost>(FVector::ZeroVector, FRotator::ZeroRotator, SP);
+		if (!bZen && !bStory) Phantoms = W->SpawnActor<ASHPhantoms>(FVector::ZeroVector, FRotator::ZeroRotator, SP);
+		if (!bZen && !bStory) Ghost = W->SpawnActor<ASHGhost>(FVector::ZeroVector, FRotator::ZeroRotator, SP);
 		Traffic = W->SpawnActor<ASHTraffic>(FVector::ZeroVector, FRotator::ZeroRotator, SP);
 		Traffic->SetRoad(Road);
 
@@ -130,15 +196,22 @@ void ASHGameMode::EnsureWorld()
 		const FVector Loc = Road->LocationAt(StartDistance, ASHRoad::DriveSide * ASHRoad::LaneWidth * 0.5f) + FVector(0, 0, 80.f);
 		Car = W->SpawnActor<ASHCarPawn>(Loc, FRotator(0, Road->YawAt(StartDistance), 0), SP);
 		Car->SetRoad(Road);
-		Car->GetFatigue()->AddDebug((bZen ? 0.f : StartFatigue) - Car->GetFatigue()->GetBase());
-		if (bZen)
+		Car->GetFatigue()->AddDebug((bZen || bStory ? 0.f : StartFatigue) - Car->GetFatigue()->GetBase());
+		if (bZen || bStory)
 		{
 			Car->bZen = true;
 			Car->GetFatigue()->TestScale = 0.f;
 			Car->RestoreState(Car->CaptureState());   // settle onto the road
 		}
 
-		if (SavedExposure > -50.f) Car->AdjustExposure(SavedExposure - Car->GetExposure());
+		if (bStory)
+		{
+			SetupStoryWorld();
+		}
+		else if (SavedExposure > -50.f)
+		{
+			Car->AdjustExposure(SavedExposure - Car->GetExposure());
+		}
 		StartCheckpoint = FSHCheckpoint();
 		StartCheckpoint.bValid = true;
 		StartCheckpoint.Car = Car->CaptureState();
@@ -189,6 +262,7 @@ void ASHGameMode::Tick(float DeltaSeconds)
 	if (bGhostTest) UpdateGhostTest(RealDt);
 	if (bTrafficTest) UpdateTrafficTest(RealDt);
 	if (bLiveTest) UpdateLiveTest(RealDt);
+	if (bRouteTest) UpdateRouteTest(RealDt);
 	if (bRadioSurvey && Road && Car)
 	{
 		// Where each station can be heard along the stage: one character per 100 m, # clear, . blocked.
@@ -218,7 +292,7 @@ void ASHGameMode::Tick(float DeltaSeconds)
 		WorldAudioGain = FMath::FInterpTo(WorldAudioGain, 1.f, RealDt, 2.f);
 		MasterClock += DeltaSeconds;
 		RunTime += DeltaSeconds;
-		if (bZen) UpdateZen(RealDt); else UpdateStage();
+		if (bZen) UpdateZen(RealDt); else if (bStory) UpdateStory(RealDt); else UpdateStage();
 		if (Car && Car->IsCrashing())
 		{
 			Phase = ESHPhase::Crash;
@@ -413,6 +487,12 @@ void ASHGameMode::BeginTrial()
 	if (Phase != ESHPhase::Intro) return;
 	Phase = ESHPhase::Driving;
 	IntroFade = 0.f;
+	if (bStory)
+	{
+		RunTime = 0.0;
+		StoryTime = 0.f;
+		return;
+	}
 	ShowToast(TEXT("LONG NIGHT TRIAL  ·  car 23  ·  start 00:30"), 5.f);
 }
 
@@ -426,6 +506,263 @@ void ASHGameMode::LeaveZen()
 {
 	const FString Map = UWorld::RemovePIEPrefix(GetWorld()->GetMapName());
 	UGameplayStatics::OpenLevel(this, FName(*Map), true, TEXT("stage"));
+}
+
+// ---------------------------------------------------------------------------------------------
+// Story mode
+
+void ASHGameMode::OpenStoryMenu()
+{
+	if (Phase != ESHPhase::Intro && !bStory) return;
+	OpenMenu(ESHMenu::Story);
+	if (bStory && StoryChapter != INDEX_NONE) MenuIndex = StoryChapter;
+}
+
+void ASHGameMode::EnterStory(const FString& Route)
+{
+	if (APlayerController* PC = GetWorld()->GetFirstPlayerController()) PC->SetPause(false);
+	const FString Map = UWorld::RemovePIEPrefix(GetWorld()->GetMapName());
+	UGameplayStatics::OpenLevel(this, FName(*Map), true, FString::Printf(TEXT("story=%s"), *Route));
+}
+
+void ASHGameMode::SetupStoryWorld()
+{
+	const FSHChapter* C = GetChapter();
+	ASHRouteRoad* Route = GetRoute();
+	if (!C || !Route || !Car) return;
+	// The sun where it would be over this road on that day at that time.
+	float Az = 0.f, El = 45.f;
+	ASHSkyDirector::SolarPosition(Route->GetOriginLat(), Route->GetOriginLon(), C->DayOfYear, C->LocalHours + C->UtcOffset, Az, El);
+	const float Ground = Route->GetWaterLevel() > -1e8f ? Route->GetWaterLevel() : float(Road->LocationAt(Road->GetStartDistance(), 0.f).Z) - 10000.f;
+	if (Sky) Sky->SetDaylight(Az, El, Ground, C->Haze, C->bClouds);
+	UE_LOG(LogTemp, Log, TEXT("SmallHours story: %s, %s  ·  sun at azimuth %.1f, elevation %.1f (day %d, %.2f h local)"), *C->Number, *C->Title, Az, El, C->DayOfYear, C->LocalHours);
+	Car->SetDaylight(true);
+	StoryBaseEV = Sky ? Sky->GetDayExposure() : ASHCarPawn::DefaultDayExposure;
+	FParse::Value(FCommandLine::Get(), TEXT("shdayev="), SavedDayOffset);   // testing: a brightness offset
+	Car->AdjustExposure(StoryBaseEV + SavedDayOffset - Car->GetExposure());
+	UE_LOG(LogTemp, Log, TEXT("SmallHours story: exposure %.2f EV (sun %.2f, your offset %+.2f)"), Car->GetExposure(), StoryBaseEV, SavedDayOffset);
+	if (const float* B = StoryBest.Find(C->Route)) StoryPrevBest = *B;
+}
+
+void ASHGameMode::UpdateStory(float RealDt)
+{
+	if (!Car || !Road) return;
+	USHFatigueComponent* F = Car->GetFatigue();
+	if (F->GetBase() > 0.f) F->AddDebug(-F->GetBase());
+	StoryTime += RealDt;
+	ASHRouteRoad* Route = GetRoute();
+	const FSHRoadQuery& Q = Car->GetRoadInfo();
+
+	// The names of the places along the way, as the car reaches them.
+	if (Route)
+	{
+		auto Offer = [&](const FString& Name, const FString& Sub)
+		{
+			for (const FString& Shown : ShownPlaces)
+			{
+				if (Shown.Contains(Name) || Name.Contains(Shown)) return;
+			}
+			ShownPlaces.Add(Name);
+			PlaceQueue.Add(TPair<FString, FString>(Name, Sub));
+		};
+		for (const FSHRouteBridge& B : Route->GetBridges())
+		{
+			if (Q.Distance > B.D0 - 25000.f && Q.Distance < B.D0 && !B.Name.IsEmpty())
+			{
+				const bool b1932 = B.Name.Contains(TEXT("Bixby")) || B.Name.Contains(TEXT("Rocky Creek"));
+				Offer(B.Name, FString::Printf(TEXT("%s%.0f ft above the creek"), b1932 ? TEXT("built 1932  ·  ") : TEXT(""), B.Height / 30.48f));
+			}
+		}
+		for (const FSHRoutePlace& P : Route->GetPlaces())
+		{
+			const bool bNear = P.Kind == TEXT("stream") || P.Kind == TEXT("viewpoint") || P.Kind == TEXT("bay") || P.Kind == TEXT("beach")
+				|| (P.Kind == TEXT("cape") && P.Offset < 150000.f) || (P.Kind == TEXT("peak") && P.Name == TEXT("Point Sur"));
+			if (!bNear || Q.Distance < P.Distance - 12000.f || Q.Distance > P.Distance + 3000.f) continue;
+			FString Sub;
+			if (P.Kind == TEXT("stream")) Sub = TEXT("creek crossing");
+			else if (P.Kind == TEXT("viewpoint")) Sub = TEXT("vista point");
+			else if (P.Kind == TEXT("bay")) Sub = TEXT("on the shore below");
+			else if (P.Kind == TEXT("cape") || P.Kind == TEXT("peak")) Sub = FString::Printf(TEXT("%.1f mi off the road"), P.Offset / 160934.f);
+			Offer(P.Name, Sub);
+		}
+	}
+	PlaceTimer = FMath::Max(0.f, PlaceTimer - RealDt);
+	if (PlaceTimer <= 0.f && PlaceQueue.Num() > 0)
+	{
+		PlaceCaption = PlaceQueue[0].Key;
+		PlaceSubtitle = PlaceQueue[0].Value;
+		PlaceQueue.RemoveAt(0);
+		PlaceTimer = 6.f;
+	}
+
+	// Into the water, or lost far from the road: back on the road.
+	if (Route && Car->GetActorLocation().Z < Route->GetWaterLevel() - 50.f)
+	{
+		ZenBackOnRoad();
+		ShowToast(TEXT("Back on the road."), 3.f);
+	}
+
+	// The end of the drive.
+	if (Q.Distance >= Road->GetFinishDistance() && FMath::Abs(Q.Lateral) < 2000.f && Phase == ESHPhase::Driving)
+	{
+		Phase = ESHPhase::Finished;
+		const FSHChapter* C = GetChapter();
+		const float T = float(RunTime);
+		StoryPrevBest = C ? GetStoryBest(C->Route) : 0.f;
+		bStoryNewBest = StoryPrevBest <= 0.f || T < StoryPrevBest;
+		if (C && bStoryNewBest && !IsAutoPilot())
+		{
+			StoryBest.Add(C->Route, T);
+			SaveSettings();
+		}
+		OpenMenu(ESHMenu::StoryEnd);
+	}
+}
+
+float ASHGameMode::GetPlaceAlpha() const
+{
+	if (PlaceCaption.IsEmpty()) return 0.f;
+	return FMath::Clamp(FMath::Min(PlaceTimer / 1.2f, (6.f - PlaceTimer) / 0.8f), 0.f, 1.f);
+}
+
+FString ASHGameMode::GetStoryResult() const
+{
+	const FSHChapter* C = GetChapter();
+	if (!C || !Road) return FString();
+	const float Miles = (Road->GetFinishDistance() - Road->GetStartDistance()) / 160934.f;
+	const float T = FMath::Max(float(RunTime), 1.f);
+	FString Best;
+	if (bStoryNewBest && StoryPrevBest > 0.f) Best = FString::Printf(TEXT("   ·   best (was %s)"), *SHTime::Duration(StoryPrevBest));
+	else if (!bStoryNewBest) Best = FString::Printf(TEXT("   ·   best %s"), *SHTime::Duration(StoryPrevBest));
+	return FString::Printf(TEXT("%s  →  %s   ·   %.1f mi in %s   ·   average %.0f mph%s"), *C->From, *C->To, Miles, *SHTime::Duration(T), Miles / (T / 3600.f), *Best);
+}
+
+void ASHGameMode::UpdateRouteTest(float RealDt)
+{
+	// -shstory=<route> -shroutetest: stand at the start and at each named place and bridge, look around,
+	// save screenshots, then drive a stretch on the autopilot and report the frame rate.
+	AutoTime += RealDt;
+	if (!Car || !Road) return;
+	static int32 MenuShot = 0;
+	if (Phase == ESHPhase::Intro && AutoTime > 1.5f && MenuShot == 0) { MenuShot = 1; OpenStoryMenu(); }
+	if (Phase == ESHPhase::Intro && AutoTime > 2.2f && MenuShot == 1) { MenuShot = 2; FScreenshotRequest::RequestScreenshot(TEXT("SH_R0_menu"), true, false); }
+	if (Phase == ESHPhase::Intro && AutoTime > 2.6f && MenuShot == 2) { MenuShot = 3; CloseMenu(); }
+	static bool bTitleShot = false;
+	if (Phase == ESHPhase::Intro && AutoTime > 4.0f && !bTitleShot)
+	{
+		bTitleShot = true;
+		FScreenshotRequest::RequestScreenshot(TEXT("SH_R0_title"), true, false);
+	}
+	if (Phase == ESHPhase::Intro && AutoTime > 4.6f) BeginTrial();
+	if (Phase == ESHPhase::Finished)
+	{
+		// The last part of the survey: across the line, the end card.
+		static float EndTime = 0.f;
+		const float Before = EndTime;
+		EndTime += RealDt;
+		if (Before < 1.5f && EndTime >= 1.5f)
+		{
+			FScreenshotRequest::RequestScreenshot(TEXT("SH_R99_end"), true, false);
+			UE_LOG(LogTemp, Log, TEXT("SmallHours routetest: finished  %s"), *GetStoryResult());
+		}
+		if (Before < 2.5f && EndTime >= 2.5f)
+		{
+			UE_LOG(LogTemp, Log, TEXT("SmallHours routetest: done"));
+			Quit();
+		}
+		return;
+	}
+	if (Phase != ESHPhase::Driving) return;
+	struct FShot { float Distance; float Look; FString Label; };
+	static TArray<FShot> Shots;
+	static int32 Index = -1;
+	static float Timer = 0.f;
+	static bool bShot = false;
+	static float DriveStart = -1.f;
+	static int32 Frames = 0;
+	static float DriveTime = 0.f, Worst = 0.f;
+	static bool bShotsBuilt = false;
+	if (!bShotsBuilt)
+	{
+		bShotsBuilt = true;
+		const float S0 = Road->GetStartDistance();
+		Shots.Add({S0 + 1500.f, 0.f, TEXT("start")});
+		Shots.Add({S0 + 1500.f, 40.f, TEXT("start_right")});
+		if (ASHRouteRoad* Route = GetRoute())
+		{
+			for (const FSHRouteBridge& B : Route->GetBridges())
+			{
+				Shots.Add({B.D0 - 9000.f, 0.f, FString::Printf(TEXT("bridge_%.0f"), B.D0 / 100.f)});
+				Shots.Add({B.D0 - 9000.f, 30.f, FString::Printf(TEXT("bridge_%.0f_right"), B.D0 / 100.f)});
+			}
+			for (const FSHRoutePlace& P : Route->GetPlaces())
+			{
+				if ((P.Kind == TEXT("viewpoint") || P.Kind == TEXT("bay")) && P.Distance > Road->GetStartDistance() && P.Distance < Road->GetFinishDistance() - 8000.f)
+				{
+					Shots.Add({P.Distance, 0.f, FString::Printf(TEXT("%s"), *P.Name.Replace(TEXT(" "), TEXT("")).Left(20))});
+					Shots.Add({P.Distance, 42.f, FString::Printf(TEXT("%s_right"), *P.Name.Replace(TEXT(" "), TEXT("")).Left(20))});
+				}
+			}
+		}
+		Shots.Add({Road->GetFinishDistance() - 6000.f, 0.f, TEXT("finish")});
+		Shots.StableSort([](const FShot& A, const FShot& B) { return A.Distance < B.Distance; });
+		if (FParse::Param(FCommandLine::Get(), TEXT("shperf"))) Shots.Reset();   // -shperf: just the timed drive
+	}
+	Timer -= RealDt;
+	AutoSpeedCap = DriveStart >= 0.f ? 1e9f : 0.f;
+	static float HeldLook = 0.f;
+	if (DriveStart < 0.f) Car->TestLook(HeldLook);   // the view drifts back to the road when left alone
+	if (DriveStart >= 0.f)
+	{
+		// The drive: an autopilot run over the first 3 km after the start, frame times logged.
+		DriveTime += RealDt;
+		++Frames;
+		Worst = FMath::Max(Worst, RealDt);
+		if (DriveTime > 3.f) GFrameStats.Add(RealDt);   // past the teleport hitch
+		static bool bProfiled = false;
+		if (!bProfiled && DriveTime > 25.f && FParse::Param(FCommandLine::Get(), TEXT("shprofilegpu")))
+		{
+			bProfiled = true;
+			GEngine->Exec(GetWorld(), TEXT("ProfileGPU"));
+		}
+		if (DriveStart > 1e8f) return;   // heading for the finish line
+		if (DriveTime > 75.f || Car->GetRoadInfo().Distance > DriveStart + 300000.f)
+		{
+			UE_LOG(LogTemp, Log, TEXT("SmallHours routetest: frame time %s"), *GFrameStats.Str());
+			UE_LOG(LogTemp, Log, TEXT("SmallHours routetest: drove %.2f km in %.0f s, %.0f fps average, worst frame %.0f ms  %s"),
+				(Car->GetRoadInfo().Distance - DriveStart) / 100000.f, DriveTime, Frames / FMath::Max(DriveTime, 0.01f), Worst * 1000.f,
+				Cast<ASHZenRoad>(Road) ? *Cast<ASHZenRoad>(Road)->GetStats() : TEXT(""));
+			// Then the finish: 250 m out, the autopilot drives across the line.
+			DriveStart = 1e9f;
+			AutoTeleport(Road->GetFinishDistance() - 25000.f);
+		}
+		return;
+	}
+	if (Timer > 0.f) return;
+	if (Index >= 0 && Index < Shots.Num() && !bShot)
+	{
+		bShot = true;
+		Timer = 0.3f;
+		FScreenshotRequest::RequestScreenshot(FString::Printf(TEXT("SH_R%d_%s_%s"), Index + 1, *GetChapter()->Route, *Shots[Index].Label), true, false);
+		UE_LOG(LogTemp, Log, TEXT("SmallHours routetest: %s at %.0f m"), *Shots[Index].Label, Shots[Index].Distance / 100.f);
+		return;
+	}
+	bShot = false;
+	++Index;
+	if (Index >= Shots.Num())
+	{
+		HeldLook = 0.f;
+		Car->TestLook(0.f);
+		AutoTeleport(Road->GetStartDistance() + 1500.f);
+		DriveStart = Road->GetStartDistance() + 1500.f;
+		return;
+	}
+	const FShot& S = Shots[Index];
+	const bool bMove = Index == 0 || S.Distance != Shots[Index - 1].Distance;
+	if (bMove) AutoTeleport(S.Distance);
+	HeldLook = S.Look;
+	Car->TestLook(S.Look);
+	Timer = bMove ? 7.f : 2.5f;
 }
 
 float ASHGameMode::GetZenKm() const
@@ -448,7 +785,7 @@ void ASHGameMode::UpdateZen(float RealDt)
 
 void ASHGameMode::ZenBackOnRoad()
 {
-	if (!bZen || !Car || !Road || (Phase != ESHPhase::Driving && Phase != ESHPhase::Crash)) return;
+	if ((!bZen && !bStory) || !Car || !Road || (Phase != ESHPhase::Driving && Phase != ESHPhase::Crash)) return;
 	if (APlayerController* PC = GetWorld()->GetFirstPlayerController()) PC->SetPause(false);
 	const FSHRoadQuery Q = Road->Query(Car->GetActorLocation(), Car->GetRoadInfo().SampleIndex);
 	FSHCarState S = Car->CaptureState();
@@ -462,7 +799,7 @@ void ASHGameMode::ZenBackOnRoad()
 
 void ASHGameMode::RequestNapMenu()
 {
-	if (Phase != ESHPhase::Driving || Menu != ESHMenu::None || !Car) return;
+	if (Phase != ESHPhase::Driving || Menu != ESHMenu::None || !Car || bStory) return;
 	if (!Car->IsStopped()) return;
 	if (!Car->GetRoadInfo().bInRestStop)
 	{
@@ -505,7 +842,7 @@ void ASHGameMode::RequestFuel()
 
 void ASHGameMode::RequestCheckpoint()
 {
-	if (Phase != ESHPhase::Driving || Menu != ESHMenu::None || !Car || bZen) return;
+	if (Phase != ESHPhase::Driving || Menu != ESHMenu::None || !Car || bZen || bStory) return;
 	if (!Car->IsStopped())
 	{
 		ShowToast(TEXT("Stop the car to set a checkpoint."), 2.5f);
@@ -603,7 +940,7 @@ void ASHGameMode::OpenMenu(ESHMenu NewMenu)
 {
 	Menu = NewMenu;
 	MenuIndex = 0;
-	const bool bPause = NewMenu == ESHMenu::Pause || NewMenu == ESHMenu::Settings || NewMenu == ESHMenu::Crash;
+	const bool bPause = (NewMenu == ESHMenu::Pause || NewMenu == ESHMenu::Settings || NewMenu == ESHMenu::Crash) && Phase != ESHPhase::Intro;
 	if (APlayerController* PC = GetWorld()->GetFirstPlayerController())
 	{
 		PC->SetPause(bPause);
@@ -623,6 +960,7 @@ void ASHGameMode::CloseMenu()
 void ASHGameMode::TogglePause()
 {
 	if (Phase == ESHPhase::CrashScreen || Phase == ESHPhase::Finished) return;
+	if (Menu == ESHMenu::Story) { CloseMenu(); return; }
 	if (Menu == ESHMenu::None && (Phase == ESHPhase::Driving || Phase == ESHPhase::Napping || Phase == ESHPhase::Intro)) OpenMenu(ESHMenu::Pause);
 	else if (Menu == ESHMenu::Pause || Menu == ESHMenu::Settings || Menu == ESHMenu::Nap) CloseMenu();
 }
@@ -636,6 +974,7 @@ FString ASHGameMode::GetMenuTitle() const
 	case ESHMenu::Nap: return TEXT("SLEEP");
 	case ESHMenu::Crash: return GetCrashSummary();
 	case ESHMenu::Finish: return TEXT("");
+	case ESHMenu::Story: return TEXT("STORY  ·  real roads by day");
 	default: return TEXT("");
 	}
 }
@@ -649,6 +988,10 @@ TArray<FString> ASHGameMode::GetMenuItems() const
 		if (bZen)
 		{
 			return {TEXT("Resume"), TEXT("Back on the road  (R)"), FString::Printf(TEXT("Time of day   <  %s  >"), *SHTime::Clock(MasterClock)), TEXT("Settings"), TEXT("Leave Zen drive (back to the trial)"), TEXT("Quit")};
+		}
+		if (bStory)
+		{
+			return {TEXT("Resume"), TEXT("Back on the road  (R)"), TEXT("Restart chapter"), TEXT("Settings"), TEXT("Chapters"), TEXT("Leave story mode (back to the trial)"), TEXT("Quit")};
 		}
 		return {TEXT("Resume"), TEXT("Reset to checkpoint (+10:00)"), TEXT("Restart trial"), TEXT("Settings"), TEXT("Quit")};
 	case ESHMenu::Settings:
@@ -675,6 +1018,32 @@ TArray<FString> ASHGameMode::GetMenuItems() const
 		return {TEXT("Reset to checkpoint (+10:00)"), TEXT("Restart trial"), TEXT("Quit")};
 	case ESHMenu::Finish:
 		return {TEXT("Restart trial"), TEXT("Quit")};
+	case ESHMenu::Story:
+	{
+		TArray<FString> Items;
+		for (const FSHChapter& C : SHStory::Chapters())
+		{
+			const float Best = GetStoryBest(C.Route);
+			Items.Add(FString::Printf(TEXT("%s  ·  %s  ·  %s  →  %s%s"), *C.Number, *C.Title, *C.From, *C.To,
+				Best > 0.f ? *FString::Printf(TEXT("   (best %s)"), *SHTime::Duration(Best)) : TEXT("")));
+		}
+		Items.Add(TEXT("Back"));
+		return Items;
+	}
+	case ESHMenu::StoryEnd:
+	{
+		TArray<FString> Items;
+		if (StoryChapter + 1 < SHStory::Chapters().Num())
+		{
+			const FSHChapter& Next = SHStory::Chapters()[StoryChapter + 1];
+			Items.Add(FString::Printf(TEXT("Next:  %s  ·  %s"), *Next.Number, *Next.Title));
+		}
+		Items.Add(TEXT("Drive it again"));
+		Items.Add(TEXT("Chapters"));
+		Items.Add(TEXT("Back to the night trial"));
+		Items.Add(TEXT("Quit"));
+		return Items;
+	}
 	default:
 		return {};
 	}
@@ -747,6 +1116,17 @@ void ASHGameMode::MenuConfirm()
 			else Quit();
 			break;
 		}
+		if (bStory)
+		{
+			if (MenuIndex == 0) CloseMenu();
+			else if (MenuIndex == 1) ZenBackOnRoad();
+			else if (MenuIndex == 2) EnterStory(SHStory::Chapters()[StoryChapter].Route);
+			else if (MenuIndex == 3) { Menu = ESHMenu::Settings; MenuIndex = 0; }
+			else if (MenuIndex == 4) OpenStoryMenu();
+			else if (MenuIndex == 5) LeaveZen();
+			else Quit();
+			break;
+		}
 		if (MenuIndex == 0) CloseMenu();
 		else if (MenuIndex == 1) ResetToCheckpoint();
 		else if (MenuIndex == 2) RestartTrial();
@@ -770,6 +1150,21 @@ void ASHGameMode::MenuConfirm()
 		if (MenuIndex == 0) RestartTrial();
 		else Quit();
 		break;
+	case ESHMenu::Story:
+		if (MenuIndex < SHStory::Chapters().Num()) EnterStory(SHStory::Chapters()[MenuIndex].Route);
+		else CloseMenu();
+		break;
+	case ESHMenu::StoryEnd:
+	{
+		const bool bHasNext = StoryChapter + 1 < SHStory::Chapters().Num();
+		const int32 I = MenuIndex - (bHasNext ? 1 : 0);
+		if (bHasNext && MenuIndex == 0) EnterStory(SHStory::Chapters()[StoryChapter + 1].Route);
+		else if (I == 0) EnterStory(SHStory::Chapters()[StoryChapter].Route);
+		else if (I == 1) OpenStoryMenu();
+		else if (I == 2) LeaveZen();
+		else Quit();
+		break;
+	}
 	default:
 		break;
 	}
@@ -778,7 +1173,7 @@ void ASHGameMode::MenuConfirm()
 void ASHGameMode::MenuBack()
 {
 	if (Menu == ESHMenu::Settings) { SaveSettings(); Menu = ESHMenu::Pause; MenuIndex = 3; }
-	else if (Menu == ESHMenu::Pause || Menu == ESHMenu::Nap) CloseMenu();
+	else if (Menu == ESHMenu::Pause || Menu == ESHMenu::Nap || Menu == ESHMenu::Story) CloseMenu();
 }
 
 // ---------------------------------------------------------------------------------------------
@@ -786,7 +1181,7 @@ void ASHGameMode::MenuBack()
 
 FString ASHGameMode::GetPrompt() const
 {
-	if (Phase != ESHPhase::Driving || Menu != ESHMenu::None || !Car || bZen) return FString();
+	if (Phase != ESHPhase::Driving || Menu != ESHMenu::None || !Car || bZen || bStory) return FString();
 	if (!Car->IsStopped())
 	{
 		return Car->GetRoadInfo().bInRestStop && Car->GetSpeedKmh() < 30.f ? TEXT("lay-by  ·  stop to rest") : FString();
@@ -892,6 +1287,13 @@ float ASHGameMode::FogTarget() const
 
 void ASHGameMode::UpdateWeather(float Dt)
 {
+	if (bStory)
+	{
+		// Story chapters are fine days.
+		Rain = FogAmount = RoadWetness = 0.f;
+		SHAssets::SetRoadWetness(0.f);
+		return;
+	}
 	const float FogWant = FogTarget();
 	FogAmount = bWeatherSnapPending ? FogWant : FMath::FInterpConstantTo(FogAmount, FogWant, Dt, 0.08f);
 	const float Target = WeatherTarget();
@@ -934,7 +1336,17 @@ void ASHGameMode::SaveSettings() const
 	F(TEXT("Weather"), float(Settings.Weather));
 	F(TEXT("Ghost"), Settings.bGhost ? 1.f : 0.f);
 	F(TEXT("Traffic"), Settings.bTraffic ? 1.f : 0.f);
-	if (Car) F(TEXT("Exposure"), Car->GetExposure());
+	if (bStory)
+	{
+		if (SavedExposure > -50.f) F(TEXT("Exposure"), SavedExposure);
+		if (Car) F(TEXT("DayExposureOffset"), Car->GetExposure() - StoryBaseEV);
+	}
+	else
+	{
+		if (Car) F(TEXT("Exposure"), Car->GetExposure());
+		F(TEXT("DayExposureOffset"), SavedDayOffset);
+	}
+	for (const TPair<FString, float>& B : StoryBest) F(*FString::Printf(TEXT("StoryBest_%s"), *B.Key), B.Value);
 	FFileHelper::SaveStringToFile(Out, *SettingsPath());
 }
 
@@ -961,6 +1373,8 @@ void ASHGameMode::LoadSettings()
 		else if (Key == TEXT("Symptoms")) Settings.bSymptoms = V > 0.5f;
 		else if (Key == TEXT("Weather")) Settings.Weather = FMath::Clamp(FMath::RoundToInt(V), 0, 3);
 		else if (Key == TEXT("Ghost")) Settings.bGhost = V > 0.5f;
+		else if (Key == TEXT("DayExposureOffset")) SavedDayOffset = FMath::Clamp(V, -3.f, 3.f);
+		else if (Key.StartsWith(TEXT("StoryBest_"))) StoryBest.Add(Key.RightChop(10), V);
 		else if (Key == TEXT("Traffic")) Settings.bTraffic = V > 0.5f;
 		else if (Key == TEXT("Exposure")) SavedExposure = V;
 	}
@@ -1111,6 +1525,7 @@ void ASHGameMode::UpdateLiveTest(float RealDt)
 
 float ASHGameMode::GetDaylight() const
 {
+	if (bStory) return 1.f;
 	const double SkyClock = bZen ? FMath::Min(MasterClock, 86400.0 + 11.0 * 3600.0) : MasterClock;
 	const float Hours = float(FMath::Fmod(SkyClock / 3600.0, 24.0));
 	return Hours < 12.f ? FMath::SmoothStep(4.f, 5.f, Hours) : 0.f;
@@ -1151,9 +1566,25 @@ void ASHGameMode::UpdateAutoTest(float RealDt)
 {
 	AutoTime += RealDt;
 	static float NextLog = 0.f;
+	if (AutoTime > 3.f) GFrameStats.Add(RealDt);
+	{
+		// -shprofilegpu: a ProfileGPU breakdown in the forest (10 s) and during the crash sequence (70 s)
+		static int32 Profiled = 0;
+		const float At[] = {10.f, 70.f};
+		if (Profiled < 2 && AutoTime > At[Profiled] && FParse::Param(FCommandLine::Get(), TEXT("shprofilegpu")))
+		{
+			++Profiled;
+			GEngine->Exec(GetWorld(), TEXT("ProfileGPU"));
+		}
+	}
 	if (AutoTime > NextLog)
 	{
 		NextLog += 2.f;
+		if (GFrameStats.N > 0)
+		{
+			UE_LOG(LogTemp, Log, TEXT("SmallHours autotest frames: %.1f fps over %d frames  %s"), GFrameStats.N / 2.f, GFrameStats.N, *GFrameStats.Str());
+			GFrameStats.Reset();
+		}
 		UE_LOG(LogTemp, Log, TEXT("SmallHours autotest t=%.1f phase=%d dt=%.3f fps=%.1f speed=%.0f wheel=%.0f roll=%.1f lat=%.1f"), AutoTime, int32(Phase), RealDt, 1.f / FMath::Max(RealDt, 0.0001f),
 			Car ? Car->GetSpeedKmh() : -1.f, Car ? Car->GetRoadWheelDeg() * 15.5f : 0.f, Car ? Car->GetBodyRoll() : 0.f, Car ? Car->GetLateralAccel() : 0.f);
 	}
@@ -1224,9 +1655,21 @@ void ASHGameMode::UpdateZenTest(float RealDt)
 	static float NextLog = 0.f;
 	static float WorstDt = 0.f;
 	WorstDt = AutoTime > 3.f ? FMath::Max(WorstDt, RealDt) : 0.f;
+	if (AutoTime > 3.f) GFrameStats.Add(RealDt);
+	static bool bProfiled = false;
+	if (!bProfiled && AutoTime > 40.f && FParse::Param(FCommandLine::Get(), TEXT("shprofilegpu")))
+	{
+		bProfiled = true;
+		GEngine->Exec(GetWorld(), TEXT("ProfileGPU"));
+	}
 	if (AutoTime > NextLog)
 	{
 		NextLog += 2.f;
+		if (GFrameStats.N > 0)
+		{
+			UE_LOG(LogTemp, Log, TEXT("SmallHours zentest frames: %.1f fps over %d frames  %s"), GFrameStats.N / 2.f, GFrameStats.N, *GFrameStats.Str());
+			GFrameStats.Reset();
+		}
 		const FSHRoadQuery& Q = Car ? Car->GetRoadInfo() : FSHRoadQuery();
 		UE_LOG(LogTemp, Log, TEXT("SmallHours zentest t=%.1f fps=%.1f worst=%.0fms speed=%.0f lat=%.1fm surf=%d dist=%.2fkm z=%.0fm | %s"), AutoTime, 1.f / FMath::Max(RealDt, 0.0001f), WorstDt * 1000.f,
 			Car ? Car->GetSpeedKmh() : -1.f, Q.Lateral / 100.f, int32(Q.Surface), Q.Distance / 100000.f, Car ? Car->GetActorLocation().Z / 100.f : 0.f, Zen ? *Zen->GetStats() : TEXT(""));

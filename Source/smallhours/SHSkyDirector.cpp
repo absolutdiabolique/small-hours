@@ -309,8 +309,92 @@ void ASHSkyDirector::BeginPlay()
 	AddInstanceComponent(MoonDisc);
 }
 
+void ASHSkyDirector::SolarPosition(double LatDeg, double LonDeg, int32 DayOfYear, double HoursUtc, float& OutAzimuth, float& OutElevation)
+{
+	const double G = 2.0 * PI / 365.0 * (DayOfYear - 1 + (HoursUtc - 12.0) / 24.0);
+	const double EqTime = 229.18 * (0.000075 + 0.001868 * FMath::Cos(G) - 0.032077 * FMath::Sin(G) - 0.014615 * FMath::Cos(2 * G) - 0.040849 * FMath::Sin(2 * G));
+	const double Decl = 0.006918 - 0.399912 * FMath::Cos(G) + 0.070257 * FMath::Sin(G) - 0.006758 * FMath::Cos(2 * G) + 0.000907 * FMath::Sin(2 * G)
+		- 0.002697 * FMath::Cos(3 * G) + 0.00148 * FMath::Sin(3 * G);
+	const double SolarMinutes = HoursUtc * 60.0 + EqTime + 4.0 * LonDeg;
+	const double HourAngle = FMath::DegreesToRadians(SolarMinutes / 4.0 - 180.0);
+	const double Lat = FMath::DegreesToRadians(LatDeg);
+	const double CosZenith = FMath::Sin(Lat) * FMath::Sin(Decl) + FMath::Cos(Lat) * FMath::Cos(Decl) * FMath::Cos(HourAngle);
+	OutElevation = float(90.0 - FMath::RadiansToDegrees(FMath::Acos(FMath::Clamp(CosZenith, -1.0, 1.0))));
+	const double Az = FMath::Atan2(FMath::Sin(HourAngle), FMath::Cos(HourAngle) * FMath::Sin(Lat) - FMath::Tan(Decl) * FMath::Cos(Lat));
+	OutAzimuth = float(FMath::Fmod(FMath::RadiansToDegrees(Az) + 180.0 + 360.0, 360.0));
+}
+
+void ASHSkyDirector::SetDaylight(float AzimuthDeg, float ElevationDeg, float GroundZ, float Haze, bool bClouds)
+{
+	bDayMode = true;
+	DayCaptures = 0;
+	CaptureDelay = 0.2f;
+	// The world is X east, Y south: the light travels away from the sun.
+	const float A = FMath::DegreesToRadians(AzimuthDeg), E = FMath::DegreesToRadians(ElevationDeg);
+	const FVector ToSun(FMath::Sin(A) * FMath::Cos(E), -FMath::Cos(A) * FMath::Cos(E), FMath::Sin(E));
+	Sun->SetWorldRotation((-ToSun).Rotation());
+	Sun->SetVisibility(true);
+	Sun->SetCastShadows(true);
+	// Low sun: warmer and weaker through more air.
+	const float Low = 1.f - SmoothStep(4.f, 35.f, ElevationDeg);
+	Sun->SetLightColor(FMath::Lerp(FLinearColor(1.f, 0.96f, 0.90f), FLinearColor(1.f, 0.78f, 0.55f), Low));
+	const float SunI = FMath::Lerp(7.5f, 5.5f, Low);
+	Sun->SetIntensity(SunI);
+	// Expose for the light on the ground (the sun on level ground plus the sky), nearly all the way, as eyes
+	// do. 1.9 EV suits Big Sur's 18 degree September sun.
+	const float Illum = SunI * FMath::Max(FMath::Sin(E), 0.08f) + 0.5f;
+	DayExposureEV = FMath::Clamp(1.9f - 0.95f * FMath::Log2(Illum / 2.42f), 0.f, 3.f);
+	Sun->SetShadowAmount(1.f);
+	Moon->SetVisibility(false);
+	Moon->SetIntensity(0.f);
+	if (MoonDisc) MoonDisc->SetVisibility(false);
+	Dome->SetVisibility(false);
+	Atmosphere->SetAerialPespectiveViewDistanceScale(0.8f + 1.5f * Haze);
+	Atmosphere->SetSkyLuminanceFactor(FLinearColor::White);
+	Atmosphere->SetHeightFogContribution(1.f);
+	SkyLight->SetIntensity(1.f);
+	SkyLight->bLowerHemisphereIsBlack = false;
+	SkyLight->SetLowerHemisphereColor(FLinearColor(0.08f, 0.07f, 0.06f));
+	// Haze: a thin layer over the water and the low ground, coloured by the sky; no volumetric fog by day.
+	Fog->SetWorldLocation(FVector(0, 0, GroundZ));
+	Fog->SetFogDensity(0.0008f + 0.007f * Haze);
+	Fog->SetFogHeightFalloff(0.18f);
+	FExponentialHeightFogData Low2;
+	Low2.FogDensity = 0.006f * Haze;
+	Low2.FogHeightFalloff = 0.6f;
+	Low2.FogHeightOffset = 0.f;
+	Fog->SetSecondFogData(Low2);
+	Fog->SetFogInscatteringColor(FLinearColor(0.32f, 0.40f, 0.52f));
+	Fog->SetDirectionalInscatteringExponent(6.f);
+	Fog->SetDirectionalInscatteringStartDistance(2000.f);
+	Fog->SetDirectionalInscatteringColor(FLinearColor(0.45f, 0.36f, 0.24f) * (0.4f + 0.6f * Low));
+	Fog->SetStartDistance(3000.f);
+	Fog->SetFogMaxOpacity(0.6f);
+	Fog->SetVolumetricFog(false);
+	Clouds->SetVisibility(bClouds);
+	Clouds->SetLayerBottomAltitude(GroundZ / 100000.f + 2.6f);
+	Clouds->SetLayerHeight(3.f);
+}
+
+void ASHSkyDirector::UpdateDay(float DeltaSeconds)
+{
+	// Capture the sky light a few times while the atmosphere and the streamed terrain settle.
+	CaptureDelay -= DeltaSeconds;
+	if (CaptureDelay <= 0.f && DayCaptures < 4)
+	{
+		++DayCaptures;
+		CaptureDelay = 1.0f;
+		SkyLight->RecaptureSky();
+	}
+}
+
 void ASHSkyDirector::UpdateSky(double Clock, float Darkness, float DeltaSeconds)
 {
+	if (bDayMode)
+	{
+		UpdateDay(DeltaSeconds);
+		return;
+	}
 	const float Hours = float(FMath::Fmod(Clock / 3600.0, 24.0));
 	const bool bMorning = Hours < 12.f;
 	const float Dawn = bMorning ? SmoothStep(4.0f, 5.0f, Hours) : 0.f;           // first light 04:00, sunrise ~04:45

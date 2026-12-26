@@ -30,6 +30,10 @@ private:
 	void DrawTimeCard(ASHGameMode* GM, float Alpha);
 	void DrawMenu(ASHGameMode* GM, float Y, const FLinearColor& Color, const FLinearColor& Selected);
 	void DrawIntro(ASHGameMode* GM);
+	/** Story mode: the chapter's title card, the names of places along the road, the finish card. */
+	void DrawStoryIntro(ASHGameMode* GM);
+	void DrawPlaceCaption(ASHGameMode* GM);
+	void DrawStoryEnd(ASHGameMode* GM);
 	void DrawDebug(ASHGameMode* GM);
 
 	UPROPERTY() TObjectPtr<UTexture2D> TunnelTex;

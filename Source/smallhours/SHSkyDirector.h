@@ -32,6 +32,20 @@ public:
 	/** 0..1 a fog bank: the air thickens to a wall your own lights shine back from. */
 	void SetFog(float InFog) { Mist = InFog; }
 
+	/**
+	 * Story mode: broad daylight with the sun where it really is. Azimuth clockwise from north, elevation
+	 * above the horizon (degrees); GroundZ is the height of the land around the road (cm), so the haze
+	 * and the cloud layer sit at the right altitude; Haze 0 clear .. 1 thick (sea haze on the coast).
+	 */
+	void SetDaylight(float AzimuthDeg, float ElevationDeg, float GroundZ, float Haze, bool bClouds);
+	bool IsDaylight() const { return bDayMode; }
+	/** Day mode: the camera exposure (EV bias) that suits this sun: a high summer sun lights the ground about
+	 *  twice as brightly as a late-afternoon one. */
+	float GetDayExposure() const { return DayExposureEV; }
+
+	/** Where the sun is (degrees) for a place, a day of the year and a time (hours, UTC): NOAA's approximation. */
+	static void SolarPosition(double LatDeg, double LonDeg, int32 DayOfYear, double HoursUtc, float& OutAzimuth, float& OutElevation);
+
 private:
 	UPROPERTY(VisibleAnywhere) TObjectPtr<USceneComponent> Root;
 	UPROPERTY(VisibleAnywhere) TObjectPtr<UDirectionalLightComponent> Moon;
@@ -54,4 +68,8 @@ private:
 	float LastMist = -1.f;
 	float LastSunStep = -1000.f;
 	float CaptureDelay = 0.3f;
+	bool bDayMode = false;
+	float DayExposureEV = 2.3f;
+	int32 DayCaptures = 0;
+	void UpdateDay(float DeltaSeconds);
 };

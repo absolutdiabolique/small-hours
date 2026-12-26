@@ -27,6 +27,11 @@ namespace SHAssets
 	 * and a fine grain, so vinyl, cloth, leather, chrome, paint and glass can differ. Lit if it is missing.
 	 */
 	UMaterialInstanceDynamic* Interior(UObject* Outer, const FLinearColor& Color, float Roughness, float Metallic = 0.f, float Specular = 0.5f, float Grain = 0.12f);
+	/**
+	 * Keep every texture a material uses at full resolution. Runtime procedural meshes give the texture streamer
+	 * no size or UV data, so textures seen only on them otherwise stay at their blurry lowest mips.
+	 */
+	void KeepTexturesResident(UMaterialInterface* Material);
 	/** Road surface material (Scripts/sh_build_world.py makes it: noisy asphalt), or Lit if it is missing. */
 	UMaterialInstanceDynamic* Surface(UObject* Outer, const FLinearColor& Color);
 	/** Rain: every road surface made by Surface() darkens and turns glossy (0 dry .. 1 soaked). */
