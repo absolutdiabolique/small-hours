@@ -150,9 +150,13 @@ void ASHZenRoad::LoadAssets()
 	PlantMesh = LoadVeg(TEXT("SM_PVE_Plant"));
 	BoulderMesh = LoadObject<UStaticMesh>(nullptr, TEXT("/PCG/SampleContent/SimpleForest/Meshes/PCG_Boulder_02.PCG_Boulder_02"));
 	float CullM = 0.f;
+	TreeCullCm = GTreeCullCm;
 	if (FParse::Value(FCommandLine::Get(), TEXT("shtreecull="), CullM)) TreeCullCm = CullM * 100.f;
 	bNearTreeOverride = FParse::Value(FCommandLine::Get(), TEXT("shneartrees="), NearTreeKeep);
 }
+
+float ASHZenRoad::GTreeDensity = 1.f;
+float ASHZenRoad::GTreeCullCm = 0.f;
 
 void ASHZenRoad::SetupTreeISM(UInstancedStaticMeshComponent* C) const
 {
@@ -950,10 +954,12 @@ void ASHZenRoad::BuildTile(const FIntVector& Key, FTile& Tile)
 			B.Add(FVector(Rect.Min.X + IX * Cell, Rect.Min.Y + IY * Cell, Z[RY * NR + RX]), Nrm);
 		}
 	}
+	const bool bHoles = Level <= 1 && HasTerrainHoles();
 	for (int32 IY = 0; IY < N - 1; ++IY)
 	{
 		for (int32 IX = 0; IX < N - 1; ++IX)
 		{
+			if (bHoles && TerrainHole(G, Rect.Min.X + (IX + 0.5) * Cell, Rect.Min.Y + (IY + 0.5) * Cell, Cell)) continue;
 			B.Quad(IY * N + IX, (IY + 1) * N + IX, IY * N + IX + 1, (IY + 1) * N + IX + 1);
 		}
 	}
@@ -1106,10 +1112,11 @@ void ASHZenRoad::BuildChunk(int32 Chunk)
 		UInstancedStaticMeshComponent* RailPosts = NewISM(SHAssets::Cube(), RailPostMat, false, false, Out.Parts);
 		UInstancedStaticMeshComponent* Barriers = NewISM(SHAssets::Cube(), HiddenMat, true, false, Out.Parts);
 		Barriers->SetHiddenInGame(true);
+		UInstancedStaticMeshComponent* Stones = bStoneWalls ? NewISM(SHAssets::Cube(), WallMat ? WallMat.Get() : RailMat.Get(), false, true, Out.Parts) : nullptr;
 		for (int32 G = G0; G < G1; ++G)
 		{
 			const FSample& S = At(G);
-			const bool bBridge = IsBridge(G);
+			const bool bBridge = IsBridge(G) || IsTunnel(G);
 			if (G % 12 == 0 && !bBridge)
 			{
 				for (int32 Side = -1; Side <= 1; Side += 2)
@@ -1127,6 +1134,24 @@ void ASHZenRoad::BuildChunk(int32 Chunk)
 				if (!RailAt(G, Side)) continue;
 				const float RL = Side * GuardrailLat;
 				auto AtRail = [&](int32 K, float Up) { return At(K).P + Right3(K) * RL + FVector(0, 0, ProfileZ(RL) + Up); };
+				if (Stones)
+				{
+					// A masonry guard wall, as on the 1930s mountain roads: knee-high blocks of dressed stone with
+					// a coping on top, and a gap every few metres for the meltwater and the snow ploughs.
+					if (RailAt(G + 1, Side))
+					{
+						const FVector A = AtRail(G, 0.f), Bv = AtRail(G + 1, 0.f);
+						const FVector Dir = Bv - A;
+						const FRotator Rot = Dir.Rotation();
+						const float Len = float(Dir.Size());
+						const float Gap = (G % 3 == 0) ? 60.f : 4.f;
+						const FVector Mid = (A + Bv) * 0.5f + Right3(G) * (18.f * Side);
+						Stones->AddInstance(FTransform(Rot, Mid + FVector(0, 0, 24.f), FVector((Len - Gap) / 100.f, 0.56f, 0.58f)), true);
+						Stones->AddInstance(FTransform(Rot, Mid + FVector(0, 0, 58.f), FVector((Len - Gap - 6.f) / 100.f, 0.62f, 0.12f)), true);
+						Barriers->AddInstance(FTransform(Rot, Mid + FVector(0, 0, 40.f), FVector(Len / 100.f + 0.05f, 0.6f, 1.4f)), true);
+					}
+					continue;
+				}
 				RailPosts->AddInstance(FTransform(FRotator(0, YawOf(G), 0), AtRail(G, 35.f) + Right3(G) * (12.f * Side), FVector(0.10f, 0.14f, 0.95f)), true);
 				if (RailAt(G + 1, Side))
 				{

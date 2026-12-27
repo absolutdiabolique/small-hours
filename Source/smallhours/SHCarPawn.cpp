@@ -1403,12 +1403,17 @@ void ASHCarPawn::UpdateHead(float RealDt)
 
 void ASHCarPawn::UpdateLights()
 {
-	const bool bOn = !bResting && (!bDaylight || bHighBeam);
-	const float Beam = bHighBeam ? 2.4f : 1.f;
+	const bool bOn = !bResting && (!bDaylight || bHighBeam || bLightsForced);
+	// In twilight the eye is adapted to the sky: the beams are faint pools, not the night's tunnel of light.
+	// (The exposure is set for the sky, several stops over the night's: take that back off the lamps, and then
+	// some, since against the sky's light they barely show.)
+	const float Beam = (bHighBeam ? 2.4f : 1.f) * ((bDaylight && bLightsForced) ? 0.05f * FMath::Exp2(DefaultNightExposure - NightExposureEV) : 1.f);
 	for (USpotLightComponent* L : {HeadlightL.Get(), HeadlightR.Get()})
 	{
 		const bool bBroken = (L == HeadlightL && bLeftHeadlightBroken);
 		L->SetVisibility(bOn && !bBroken);
+		// The shadowed beam: no shadow when it's too faint to throw one (the midsummer twilight).
+		if (L == HeadlightR && L->CastShadows == (bDaylight && bLightsForced)) L->SetCastShadows(!(bDaylight && bLightsForced));
 		L->SetIntensity(16000.f * Beam);
 		L->SetAttenuationRadius(bHighBeam ? 26000.f : 12000.f);
 		L->SetOuterConeAngle(bHighBeam ? 24.f : 30.f);
@@ -1417,7 +1422,7 @@ void ASHCarPawn::UpdateLights()
 		L->SetRelativeRotation(R);
 	}
 	TailLight->SetVisibility(bOn);
-	DashLight->SetVisibility(!bResting && !bDaylight);
+	DashLight->SetVisibility(!bResting && (!bDaylight || bLightsForced));
 }
 
 void ASHCarPawn::UpdateGauges(float Dt)

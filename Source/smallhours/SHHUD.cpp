@@ -415,9 +415,17 @@ void ASHHUD::DrawHUD()
 		DrawRect(FLinearColor(0, 0, 0, GM->GetMenu() == ESHMenu::Settings ? 0.78f : 0.6f), 0, 0, W, H);   // the long list crosses the dashboard
 	{
 		const bool bLong = GM->GetMenu() == ESHMenu::Settings;
-		DrawCentered(GM->GetMenuTitle(), H * (bLong ? 0.13f : 0.28f), Big, 1.3f * S, Warm);
-		DrawMenu(GM, H * (bLong ? 0.22f : 0.38f), WarmDim, Warm);
+		DrawCentered(GM->GetMenuTitle(), H * (bLong ? 0.11f : 0.28f), Big, 1.3f * S, Warm);
+		DrawMenu(GM, H * (bLong ? 0.19f : 0.38f), WarmDim, Warm);
 	}
+		break;
+	case ESHMenu::Graphics:
+		// See-through enough to judge the picture behind it.
+		DrawRect(FLinearColor(0, 0, 0, 0.5f), 0, H * 0.2f, W, H * 0.58f);
+		DrawCentered(GM->GetMenuTitle(), H * 0.25f, Big, 1.3f * S, Warm);
+		DrawCentered(GM->GetPerfLine(), H * 0.31f, Med, 0.95f * S, WarmDim);
+		DrawMenu(GM, H * 0.37f, WarmDim, Warm);
+		DrawCentered(TEXT("Changes take effect at once; tree density and distance as new road is built."), H * 0.74f, Med, 0.85f * S, WarmDim * FLinearColor(1, 1, 1, 0.7f));
 		break;
 	case ESHMenu::Nap:
 		DrawRect(FLinearColor(0, 0, 0, 0.45f), 0, H * 0.55f, W, H * 0.3f);

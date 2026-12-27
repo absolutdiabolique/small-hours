@@ -65,6 +65,50 @@ ROUTES = {
         far_half=30000.0,
         max_grade=0.08,
     ),
+    "hogback": dict(
+        title="Utah State Route 12",
+        place="The Hogback, Escalante Canyons",
+        match='[ref="SR 12"]',
+        bbox=(37.73, -111.47, 37.93, -111.38),
+        start=(37.7728, -111.4216),                 # Lookout Escalante, on the rim above the river
+        end=(37.8497, -111.4291),                   # off the north end of the Hogback, onto Haymaker Bench
+        lead=450.0, tail=450.0,
+        water=[], auto_lakes=True,
+        biome="desert",                             # Navajo sandstone slickrock, pinyon and juniper, cottonwoods in the canyons
+        far_half=24000.0,
+        max_grade=0.12,
+        smooth=5.0,
+    ),
+    "gtts": dict(
+        title="Going-to-the-Sun Road",
+        place="Glacier National Park, Montana",
+        match='[name="Going-to-the-Sun Road"]',     # the road has no route number
+        bbox=(48.67, -113.85, 48.78, -113.65),
+        start=(48.7481, -113.7808),                 # above Avalanche, below the West Side Tunnel
+        end=(48.6966, -113.7182),                   # Logan Pass, on the Continental Divide
+        lead=450.0, tail=450.0,
+        water=[], auto_lakes=True,                  # Lake McDonald, far below to the south-west
+        biome="glacier",                            # cedar and hemlock below, subalpine fir, meadows, red and green argillite
+        far_half=26000.0,
+        max_grade=0.08,
+        smooth=5.0,
+        places=[{"name": "The Loop", "kind": "bend", "lat": 48.7546, "lon": -113.7996},
+                {"name": "West Side Tunnel", "kind": "tunnel", "lat": 48.7511, "lon": -113.7889}],
+    ),
+    "trollstigen": dict(
+        title="Trollstigen",
+        place="Isterdalen, Norway",
+        match='[ref="63"]',
+        bbox=(62.40, 7.60, 62.53, 7.76),
+        start=(62.4882, 7.6713),                    # the floor of Isterdalen below the wall
+        end=(62.4416, 7.6605),                      # up on the plateau, past the visitor centre
+        lead=450.0, tail=450.0,
+        water=[], auto_lakes=True,                  # Alnesvatnet and the tarns on the plateau
+        biome="fjord",                              # birch and grass in the valley, bare gneiss, snow on the tops in June
+        far_half=24000.0,
+        max_grade=0.12,
+        smooth=3.0,                                 # the eleven hairpins are tight: keep them
+    ),
 }
 
 FINE_CELL = 5.0       # m: terrain near the road (Terrarium zoom 15, ~3.8 m pixels)
@@ -124,7 +168,9 @@ class Proj:
 
 def build_path(cfg, rid):
     s, w, n, e = cfg["bbox"]
-    d = overpass(f'[out:json][timeout:90];way[highway][ref~"{cfg["ref"]}"]({s},{w},{n},{e});out body geom;',
+    # The road by its route number, or by its name where it has none (Going-to-the-Sun Road).
+    match = cfg.get("match") or f'[ref~"{cfg["ref"]}"]'
+    d = overpass(f'[out:json][timeout:90];way[highway]{match}({s},{w},{n},{e});out body geom;',
                  f"{rid}_ways.json")
     ways = [el for el in d["elements"] if el["type"] == "way"]
     coord, adj = {}, {}
@@ -136,6 +182,7 @@ def build_path(cfg, rid):
             coord[a] = (ga["lat"], ga["lon"])
             coord[b] = (gb["lat"], gb["lon"])
             info = {"bridge": tags.get("bridge") not in (None, "no"), "name": tags.get("name", ""),
+                    "tunnel": tags.get("tunnel") not in (None, "no") or tags.get("covered") not in (None, "no"),
                     "maxspeed": tags.get("maxspeed", "")}
             adj.setdefault(a, []).append((b, info))
             if not oneway:
@@ -187,9 +234,38 @@ def build_path(cfg, rid):
             if v not in seen:
                 seen.add(v)
                 stack.append(v)
-    proj = {k: dirv[0] * (v[1] - loa) * math.cos(math.radians(la)) + dirv[1] * (v[0] - la) for k, v in coord.items() if k in seen}
-    first, last = min(proj, key=proj.get), max(proj, key=proj.get)
-    path, infos = shortest(first, last)
+    # The stage itself, start to end; then the lead-in and the run-out: from each end, as far as the road goes
+    # without coming back over the stage (Going-to-the-Sun leaves its start westward, away from the pass, to
+    # turn back at the Loop: the lead-in is the road behind the start, not the start of the stage again).
+    def farthest(src, blocked):
+        best, prev = {src: 0.0}, {}
+        q = [(0.0, src)]
+        while q:
+            dd, u = heapq.heappop(q)
+            if dd > best.get(u, 1e18):
+                continue
+            for v, info in adj.get(u, []):
+                if v in blocked:
+                    continue
+                nd = dd + dist(u, v)
+                if nd < best.get(v, 1e18):
+                    best[v], prev[v] = nd, (u, info)
+                    heapq.heappush(q, (nd, v))
+        far = max(best, key=best.get)
+        path, infos, u = [far], [], far
+        while u != src:
+            u, info = prev[u]
+            path.append(u)
+            infos.append(info)
+        return path[::-1], infos[::-1]   # src .. far
+
+    mid, mid_i = shortest(a, b)
+    lead, lead_i = farthest(a, set(mid[1:]))
+    run, run_i = farthest(b, set(mid[:-1]) | set(lead))
+    # lead runs a -> its far end: reverse it (and its infos) to run from the far end to a.
+    path = lead[::-1] + mid[1:] + run[1:]
+    infos = lead_i[::-1] + mid_i + run_i
+    log(f"  path: lead-in {sum(dist(u, v) for u, v in zip(lead[:-1], lead[1:])):.0f} m, stage {sum(dist(u, v) for u, v in zip(mid[:-1], mid[1:])):.0f} m, run-out {sum(dist(u, v) for u, v in zip(run[:-1], run[1:])):.0f} m")
     lats = np.array([coord[k][0] for k in path])
     lons = np.array([coord[k][1] for k in path])
     return lats, lons, infos, a, b, path
@@ -249,6 +325,25 @@ def dem_sampler(lat_min, lat_max, lon_min, lon_max, z):
             png = fetch(f"https://s3.amazonaws.com/elevation-tiles-prod/terrarium/{z}/{tx}/{ty}.png", f"terrarium/{z}/{tx}_{ty}.png")
             a = np.asarray(Image.open(io.BytesIO(png)).convert("RGB")).astype(np.float32)
             mosaic[(ty - ty0) * 256:(ty - ty0 + 1) * 256, (tx - tx0) * 256:(tx - tx0 + 1) * 256] = a[..., 0] * 256.0 + a[..., 1] + a[..., 2] / 256.0 - 32768.0
+    # Holes in the data (outside the US some tiles have "no data" pixels, near -32768 m): fill them from
+    # their neighbours.
+    bad = mosaic < -1000.0
+    if bad.any():
+        log(f"  terrain z{z}: filling {int(bad.sum())} empty pixels")
+        for _ in range(200):
+            if not bad.any():
+                break
+            v = np.where(bad, 0.0, mosaic)
+            wgt = (~bad).astype(np.float32)
+            acc = np.zeros_like(mosaic)
+            cnt = np.zeros_like(mosaic)
+            for dy_, dx_ in ((0, 1), (0, -1), (1, 0), (-1, 0)):
+                acc += np.roll(np.roll(v, dy_, 0), dx_, 1)
+                cnt += np.roll(np.roll(wgt, dy_, 0), dx_, 1)
+            fill = bad & (cnt > 0)
+            mosaic[fill] = acc[fill] / cnt[fill]
+            bad = bad & ~fill
+        mosaic[bad] = 0.0
 
     def sample(lat, lon):
         px, py = merc_px(lat, lon, z)
@@ -390,9 +485,142 @@ def make_water_bed(z, cover, level, kind, cell):
     bed = level - depth
     z = np.where(water, bed, z)
     # Dry land next to the water sits clear of the surface (no shimmering flats at the waterline).
-    land_low = (~water) & (z < level + 0.4)
+    land_low = (~water) & (z < level + 0.4) & (chamfer_distance(~water, cell) < 40.0)
     z = np.where(land_low, np.maximum(z, level + 0.4), z)
     return z, water
+
+
+def label_components(mask):
+    """4-connected components of a boolean grid: (labels, count)."""
+    h, w = mask.shape
+    flat = mask.ravel()
+    lab = np.zeros(h * w, np.int32)
+    cur = 0
+    for start in np.flatnonzero(flat):
+        if lab[start]:
+            continue
+        cur += 1
+        lab[start] = cur
+        stack = [int(start)]
+        while stack:
+            p = stack.pop()
+            y, x = divmod(p, w)
+            if x > 0 and flat[p - 1] and not lab[p - 1]:
+                lab[p - 1] = cur; stack.append(p - 1)
+            if x < w - 1 and flat[p + 1] and not lab[p + 1]:
+                lab[p + 1] = cur; stack.append(p + 1)
+            if y > 0 and flat[p - w] and not lab[p - w]:
+                lab[p - w] = cur; stack.append(p - w)
+            if y < h - 1 and flat[p + w] and not lab[p + w]:
+                lab[p + w] = cur; stack.append(p + w)
+    return lab.reshape(h, w), cur
+
+
+def auto_lakes(far, far_cover, far_widx, far_cell, fine, fine_cover, fine_widx, fine_cell, far_o, fine_o, waters):
+    """Lakes found in the land cover, each at its own level (the elevation data has lakes flat; a patch of
+    water that slopes is a river and is left to the land). Big ones from the coarse grid, which the fine
+    grid follows; then the small tarns only the fine grid sees."""
+
+    def window(mask, pad):
+        ys, xs = np.nonzero(mask)
+        return (slice(max(ys.min() - pad, 0), ys.max() + pad + 1), slice(max(xs.min() - pad, 0), xs.max() + pad + 1))
+
+    def carve(z, mask, cell, level, ring_m):
+        w = window(mask, 12)
+        zm, mm = z[w].copy(), mask[w]
+        zm = np.where(mm, lake_bed(mm, cell, level), zm)
+        ring = (~mm) & (zm < level + 0.4) & (chamfer_distance(~mm, cell) < ring_m)
+        zm = np.where(ring, np.maximum(zm, level + 0.4), zm)
+        z = z.copy()
+        z[w] = zm
+        return z
+
+    def flat_level(zs):
+        lo, hi = np.percentile(zs, 10), np.percentile(zs, 90)
+        return None if hi - lo > 4.0 else float(np.percentile(zs, 30))
+
+    lab, n = label_components((far_cover == 80) & (far_widx == 0))
+    sizes = np.bincount(lab.ravel(), minlength=n + 1)
+    fy, fx = np.nonzero(fine_cover == 80)
+    for c in np.argsort(-sizes):
+        if c == 0 or sizes[c] < 4 or len(waters) >= 250:
+            continue
+        m = lab == c
+        level = flat_level(far[m])
+        if level is None:
+            continue
+        kind = "ocean" if abs(level) < 2.0 else "lake"   # a fjord is the sea
+        waters.append({"kind": kind, "z": round(level, 2), **({"auto": True} if kind == "lake" else {})})
+        wi = len(waters)
+        far = carve(far, m, far_cell, level, 90.0)
+        far_widx[m] = wi
+        # The same lake in the fine grid: its water cells inside the coarse outline, near the level.
+        if len(fx):
+            ix = np.clip(np.round(((fine_o[0] + fx * fine_cell) - far_o[0]) / far_cell).astype(int), 0, m.shape[1] - 1)
+            iy = np.clip(np.round(((fine_o[1] + fy * fine_cell) - far_o[1]) / far_cell).astype(int), 0, m.shape[0] - 1)
+            near = m.copy()
+            near[1:, :] |= m[:-1, :]; near[:-1, :] |= m[1:, :]; near[:, 1:] |= m[:, :-1]; near[:, :-1] |= m[:, 1:]
+            sel = near[iy, ix] & (np.abs(fine[fy, fx] - level) < 3.0) & (fine_widx[fy, fx] == 0)
+            if sel.any():
+                fm = np.zeros(fine.shape, bool)
+                fm[fy[sel], fx[sel]] = True
+                fine = carve(fine, fm, fine_cell, level, 25.0)
+                fine_widx[fm] = wi
+        if sizes[c] * far_cell * far_cell > 0.2e6:
+            log(f"  lake at {level:.1f} m: {sizes[c] * far_cell * far_cell / 1e6:.2f} km2")
+    flab, fn = label_components((fine_cover == 80) & (fine_widx == 0))
+    fsizes = np.bincount(flab.ravel(), minlength=fn + 1)
+    small = 0
+    for c in np.argsort(-fsizes):
+        if c == 0 or fsizes[c] < 30 or len(waters) >= 250:
+            continue
+        fm = flab == c
+        level = flat_level(fine[fm])
+        if level is None:
+            continue
+        waters.append({"kind": "lake", "z": round(level, 2), "auto": True})
+        fine = carve(fine, fm, fine_cell, level, 25.0)
+        fine_widx[fm] = len(waters)
+        small += 1
+    if small:
+        log(f"  {small} small lakes and tarns near the road")
+    return far, fine
+
+
+def lake_bed(mask, cell, level):
+    dist = chamfer_distance(mask, cell)
+    return level - np.minimum(1.0 + dist * 0.08 + np.maximum(dist - 40.0, 0) * 0.25, 150.0)
+
+
+def dilate_index(widx, rings):
+    """Spread each water body's index a few cells onto the shore (the game looks the level up there)."""
+    out = widx.copy()
+    for _ in range(rings):
+        grow = out.copy()
+        for sl_src, sl_dst in (((slice(None), slice(1, None)), (slice(None), slice(None, -1))),
+                               ((slice(None), slice(None, -1)), (slice(None), slice(1, None))),
+                               ((slice(1, None), slice(None)), (slice(None, -1), slice(None))),
+                               ((slice(None, -1), slice(None)), (slice(1, None), slice(None)))):
+            src = out[sl_src]
+            dst = grow[sl_dst]
+            fill = (dst == 0) & (src > 0)
+            dst[fill] = src[fill]
+        out = grow
+    return out
+
+
+def spans(flag):
+    out, k, n = [], 0, len(flag)
+    while k < n:
+        if flag[k]:
+            j = k
+            while j + 1 < n and flag[j + 1]:
+                j += 1
+            out.append((k, j))
+            k = j + 1
+        else:
+            k += 1
+    return out
 
 
 # ---------------------------------------------------------------------------------------------
@@ -429,13 +657,15 @@ def build(rid):
     dx, dy = dx[m], dy[m]
     dinfo = [dinfo[k] for k in np.where(m)[0]]
     # Round the corners of the mapped polyline (OSM bends are drawn with straight pieces).
-    sx, sy = gauss_smooth(dx, 7.0), gauss_smooth(dy, 7.0)
+    sigma = cfg.get("smooth", 7.0)
+    sx, sy = gauss_smooth(dx, sigma), gauss_smooth(dy, sigma)
     ss = arclen(sx, sy)
     n = int(ss[-1] // STEP) + 1
     t = np.arange(n) * STEP
     rx, ry = np.interp(t, ss, sx), np.interp(t, ss, sy)
     idx = np.clip(np.searchsorted(ss, t), 0, len(dinfo) - 1)
     bridge = np.array([dinfo[k]["bridge"] for k in idx], bool)
+    tunnel = np.array([dinfo[k].get("tunnel", False) for k in idx], bool) & ~bridge
     names = [dinfo[k]["name"] for k in idx]
     # Start and finish: where the chosen points fall on the resampled road.
     sxy0 = proj.fwd(*cfg["start"])
@@ -467,10 +697,33 @@ def build(rid):
     far_cover = wc.sample(hlat, hlon, 2)
     log(f"  far grid {anx} x {any_} @ {FAR_CELL} m, heights {far.min():.1f} .. {far.max():.1f}")
 
-    for wtr in cfg["water"]:
+    # Fine cells far below sea level where the coarse data has dry land are holes in the data, not the sea.
+    fu = np.clip((gx - ax0) / FAR_CELL, 0, anx - 1.001)
+    fv = np.clip((gy - ay0) / FAR_CELL, 0, any_ - 1.001)
+    iu, iv = fu.astype(int), fv.astype(int)
+    tu, tv = fu - iu, fv - iv
+    far_at_fine = (far[iv, iu] * (1 - tu) + far[iv, iu + 1] * tu) * (1 - tv) + (far[iv + 1, iu] * (1 - tu) + far[iv + 1, iu + 1] * tu) * tv
+    holes = (fine < -10.0) & (far_at_fine > 20.0)
+    if holes.any():
+        log(f"  {int(holes.sum())} fine cells below sea level under dry land: from the coarse grid")
+        fine = np.where(holes, far_at_fine, fine)
+    del far_at_fine, fu, fv, iu, iv, tu, tv
+    waters = list(cfg["water"])
+    fine_widx = np.zeros(fine.shape, np.uint8)
+    far_widx = np.zeros(far.shape, np.uint8)
+    for wi, wtr in enumerate(cfg["water"]):
         fine, fw = make_water_bed(fine, fine_cover, wtr["z"], wtr["kind"], FINE_CELL)
         far, aw = make_water_bed(far, far_cover, wtr["z"], wtr["kind"], FAR_CELL)
+        fine_widx[fw] = wi + 1
+        far_widx[aw] = wi + 1
         log(f"  {wtr['kind']} at {wtr['z']} m: {fw.mean() * 100:.0f}% of the near grid, {aw.mean() * 100:.0f}% of the far grid")
+    if cfg.get("auto_lakes"):
+        # Every other patch of open water in the land cover big enough to see, at its own level: the
+        # elevation data has lakes flat. Sloping patches are rivers and are left to the land.
+        far, fine = auto_lakes(far, far_cover, far_widx, FAR_CELL, fine, fine_cover, fine_widx, FINE_CELL,
+                               (ax0, ay0), (fx0, fy0), waters)
+    fine_widx = dilate_index(fine_widx, 4)
+    far_widx = dilate_index(far_widx, 2)
 
     # --- road heights: the ground under the centreline, smoothed, bridges straight across
     def fine_at(px, py):
@@ -489,23 +742,14 @@ def build(rid):
     tl = np.hypot(tx_, ty_)
     nx_, ny_ = -ty_ / tl, tx_ / tl
     zraw = (zraw * 2 + fine_at(rx + nx_ * 3, ry + ny_ * 3) + fine_at(rx - nx_ * 3, ry - ny_ * 3)) / 4.0
-    bridges = []
-    k = 0
-    while k < n:
-        if bridge[k]:
-            j = k
-            while j + 1 < n and bridge[j + 1]:
-                j += 1
-            bridges.append((k, j))
-            k = j + 1
-        else:
-            k += 1
+    bridges = spans(bridge)
+    tunnels = spans(tunnel)
     z = zraw.copy()
-    for (a, b) in bridges:
+    for (a, b) in bridges + tunnels:   # over the canyon, through the mountain: the data is not the road
         a0, b0 = max(a - 3, 0), min(b + 3, n - 1)
         z[a0:b0 + 1] = np.linspace(zraw[a0], zraw[b0], b0 - a0 + 1)
     z = gauss_smooth(z, 6.0)
-    for (a, b) in bridges:  # the deck stays straight
+    for (a, b) in bridges + tunnels:  # the deck stays straight
         a0, b0 = max(a - 2, 0), min(b + 2, n - 1)
         z[a0:b0 + 1] = np.linspace(z[a0], z[b0], b0 - a0 + 1)
     g = cfg["max_grade"] * STEP
@@ -517,16 +761,23 @@ def build(rid):
     log(f"  road height {z.min():.1f} .. {z.max():.1f} m; ground minus road: mean {cut.mean():.1f}, rms {np.sqrt((cut ** 2).mean()):.1f} m")
     bridge_list = []
     for (a, b) in bridges:
-        nm = next((names[q] for q in range(a, b + 1) if names[q] and "Highway" not in names[q]), "")
+        road_name = max(set(names), key=names.count)
+        nm = next((names[q] for q in range(a, b + 1) if names[q] and names[q] != road_name and "Highway" not in names[q]), "")
         below = float((z[a:b + 1] - fine_at(rx[a:b + 1], ry[a:b + 1])).max())
         bridge_list.append({"d0": float(t[a]), "d1": float(t[b]), "name": nm, "height": below})
         log(f"  bridge {nm or '(unnamed)'}: {t[a]:.0f} - {t[b]:.0f} m, {t[b] - t[a]:.0f} m long, {below:.0f} m above the ground")
+    tunnel_list = []
+    for (a, b) in tunnels:
+        cover = float((fine_at(rx[a:b + 1], ry[a:b + 1]) - z[a:b + 1]).max())
+        tunnel_list.append({"d0": float(t[a]), "d1": float(t[b]), "cover": cover})
+        log(f"  tunnel: {t[a]:.0f} - {t[b]:.0f} m, {t[b] - t[a]:.0f} m long, up to {cover:.0f} m of rock above")
 
     # --- named places along the road
     s_, w_, n_, e_ = cfg["bbox"]
     feats = overpass(
         f'[out:json][timeout:90];('
-        f'nwr[natural~"^(beach|peak|cape|bay|cliff)$"][name]({s_},{w_},{n_},{e_});'
+        f'nwr[natural~"^(beach|peak|cape|bay|cliff|saddle|waterfall)$"][name]({s_},{w_},{n_},{e_});'
+        f'nwr[waterway=waterfall][name]({s_},{w_},{n_},{e_});'
         f'nwr[tourism=viewpoint][name]({s_},{w_},{n_},{e_});'
         f'nwr[man_made=lighthouse]({s_},{w_},{n_},{e_});'
         f'nwr[leisure~"^(park|nature_reserve)$"][name]({s_},{w_},{n_},{e_});'
@@ -553,6 +804,12 @@ def build(rid):
                 features.append({"name": nm, "kind": "stream", "d": float(t[best[0]]), "x": float(rx[best[0]]), "y": float(ry[best[0]]), "off": 0.0})
             continue
         c = el.get("center") or ({"lat": el["lat"], "lon": el["lon"]} if "lat" in el else None)
+        if not c and el.get("geometry"):
+            # A way returned with its geometry has no centre: take the point of it nearest the road.
+            g_ = el["geometry"]
+            gx_, gy_ = proj.fwd(np.array([p["lat"] for p in g_]), np.array([p["lon"] for p in g_]))
+            best_q = min(range(len(g_)), key=lambda q: float(np.min((rx - gx_[q]) ** 2 + (ry - gy_[q]) ** 2)))
+            c = g_[best_q]
         if not c:
             continue
         px_, py_ = proj.fwd(c["lat"], c["lon"])
@@ -560,29 +817,71 @@ def build(rid):
         kk = int(np.argmin(d2))
         off = float(math.sqrt(d2[kk]))
         kind = tg.get("natural") or tg.get("tourism") or tg.get("man_made") or tg.get("leisure") or tg.get("boundary") or ""
+        if tg.get("waterway") == "waterfall":
+            kind = "waterfall"
         limit = 3000.0 if kind in ("lighthouse", "cape", "peak", "bay") else 600.0
-        if kind in ("park", "nature_reserve", "protected_area"):
+        if kind in ("park", "nature_reserve", "protected_area", "waterfall"):
             limit = 1500.0
         if off > limit:
             continue
-        features.append({"name": nm or kind.title(), "kind": kind, "d": float(t[kk]), "x": float(px_), "y": float(py_), "off": off})
+        f = {"name": nm or kind.title(), "kind": kind, "d": float(t[kk]), "x": float(px_), "y": float(py_), "off": off}
+        if kind == "cliff" and el.get("geometry"):
+            # Where the cliff runs along the road (the Weeping Wall): the stretch of road within 80 m of it.
+            g_ = el["geometry"]
+            cx_, cy_ = proj.fwd(np.array([p["lat"] for p in g_]), np.array([p["lon"] for p in g_]))
+            ds_ = []
+            for q in range(len(cx_)):
+                d2 = (rx - cx_[q]) ** 2 + (ry - cy_[q]) ** 2
+                kq = int(np.argmin(d2))
+                if d2[kq] < 80.0 ** 2:
+                    ds_.append(float(t[kq]))
+            if ds_:
+                f["d0"], f["d1"] = min(ds_), max(ds_)
+        features.append(f)
+    for pl in cfg.get("places", []):
+        px_, py_ = proj.fwd(pl["lat"], pl["lon"])
+        d2 = (rx - px_) ** 2 + (ry - py_) ** 2
+        kk = int(np.argmin(d2))
+        features.append({"name": pl["name"], "kind": pl["kind"], "d": float(t[kk]), "x": float(px_), "y": float(py_), "off": float(math.sqrt(d2[kk]))})
     features.sort(key=lambda f: f["d"])
     for f in features:
         log(f"  place {f['d']:6.0f} m  {f['kind']:15s} {f['name']}  ({f['off']:.0f} m off)")
 
+    # --- streams and rivers near the road (the game draws the falls where they drop steeply)
+    glat0, glon0 = proj.inv(fx0, fy1)
+    glat1, glon1 = proj.inv(fx1, fy0)
+    sd = overpass(f'[out:json][timeout:90];way[waterway~"^(river|stream)$"]({glat0},{glon0},{glat1},{glon1});out tags geom;', f"{rid}_streams.json")
+    streams = []
+    for el in sd["elements"]:
+        g_ = el.get("geometry", [])
+        if len(g_) < 2:
+            continue
+        wx, wy = proj.fwd(np.array([p["lat"] for p in g_]), np.array([p["lon"] for p in g_]))
+        ex, ey, _ = densify(wx, wy, [None] * (len(wx) - 1), 8.0)
+        inside = (ex > fx0 + 50) & (ex < fx1 - 50) & (ey > fy0 + 50) & (ey < fy1 - 50)
+        if inside.sum() < 6:
+            continue
+        ex, ey = ex[inside], ey[inside]
+        pts = np.round(np.stack([ex, ey], axis=1).ravel(), 1).tolist()
+        streams.append({"name": el.get("tags", {}).get("name", ""), "river": el.get("tags", {}).get("waterway") == "river", "pts": pts})
+    log(f"  {len(streams)} streams, {sum(len(s_['pts']) // 2 for s_ in streams)} points")
+
     # --- write
     fq, fzmin, fscale = quantize(fine)
     aq, azmin, ascale = quantize(far)
-    samples = np.stack([rx, ry, z, bridge.astype(np.float64)], axis=1).astype("<f4")
+    flags = bridge.astype(np.float64) + 2.0 * tunnel.astype(np.float64)   # 1 bridge deck, 2 in a tunnel
+    samples = np.stack([rx, ry, z, flags], axis=1).astype("<f4")
     blobs = [("samples", blob(samples)), ("fine", blob(fq)), ("fine_cover", blob(fine_cover)),
-             ("far", blob(aq)), ("far_cover", blob(far_cover))]
+             ("far", blob(aq)), ("far_cover", blob(far_cover)),
+             ("fine_water", blob(fine_widx)), ("far_water", blob(far_widx))]
     header = {
         "version": 1, "id": rid, "title": cfg["title"], "place": cfg["place"],
         "origin": {"lat": proj.lat0, "lon": proj.lon0},
         "step": STEP, "count": int(n), "start": start_d, "finish": finish_d,
         "fine": {"x0": fx0, "y0": fy0, "cell": FINE_CELL, "nx": fnx, "ny": fny, "zmin": fzmin, "zscale": fscale},
         "far": {"x0": ax0, "y0": ay0, "cell": FAR_CELL, "nx": anx, "ny": any_, "zmin": azmin, "zscale": ascale},
-        "water": cfg["water"], "biome": cfg["biome"], "bridges": bridge_list, "features": features,
+        "water": waters, "biome": cfg["biome"], "bridges": bridge_list, "tunnels": tunnel_list, "features": features,
+        "streams": streams,
         "blobs": {},
         "attribution": "Road and places (c) OpenStreetMap contributors (ODbL). Terrain: AWS Terrain Tiles (USGS 3DEP and others). Land cover: ESA WorldCover 2021 (CC BY 4.0).",
     }

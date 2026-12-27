@@ -374,6 +374,32 @@ void ASHSkyDirector::SetDaylight(float AzimuthDeg, float ElevationDeg, float Gro
 	Clouds->SetVisibility(bClouds);
 	Clouds->SetLayerBottomAltitude(GroundZ / 100000.f + 2.6f);
 	Clouds->SetLayerHeight(3.f);
+	Sun->SetDiffuseScale(1.f);
+	Sun->SetSpecularScale(1.f);
+	if (ElevationDeg < 0.5f)
+	{
+		// Twilight (a midsummer night in the north): the sun is under the horizon. It still lights the sky (the
+		// atmosphere scatters its light round the curve of the earth), but nothing on the ground; the land is lit
+		// by the glowing sky alone, a pale, shadowless, blue-grey light, brightest to the north.
+		const float Deep = FMath::Clamp(-ElevationDeg / 6.f, 0.f, 1.f);   // 0 at the horizon, 1 at the end of civil twilight
+		Sun->SetDiffuseScale(0.f);
+		Sun->SetSpecularScale(0.f);
+		Sun->SetCastShadows(false);
+		Sun->SetIntensity(10.f);
+		Sun->SetLightColor(FLinearColor(0.92f, 0.94f, 1.f));
+		// The atmosphere's twilight comes out rose and violet; the northern summer night is a deep clear blue
+		// overhead over a pale band of yellow and green on the northern horizon.
+		Atmosphere->SetSkyLuminanceFactor(FLinearColor(0.72f, 0.88f, 1.2f) * TwilightSkyBoost);
+		SkyLight->SetIntensity(TwilightSkyLight);
+		SkyLight->SetLowerHemisphereColor(FLinearColor(0.004f, 0.004f, 0.005f));
+		DayExposureEV = TwilightEV + 1.5f * Deep;
+		// The haze takes the sky's dim colour, not the day's.
+		Fog->SetFogInscatteringColor(FLinearColor(0.32f, 0.40f, 0.52f) * TwilightFog);
+		Fog->SetDirectionalInscatteringColor(FLinearColor(0.45f, 0.30f, 0.20f) * TwilightFog * 2.f);
+		Fog->SetDirectionalInscatteringExponent(3.f);
+		FParse::Value(FCommandLine::Get(), TEXT("shtwev="), DayExposureEV);   // testing
+		UE_LOG(LogTemp, Log, TEXT("SmallHours sky: twilight, sun %.1f degrees down, exposure %.2f EV"), -ElevationDeg, DayExposureEV);
+	}
 }
 
 void ASHSkyDirector::UpdateDay(float DeltaSeconds)

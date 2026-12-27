@@ -140,7 +140,7 @@ public:
 	void Refuel() { Fuel = TankSize; }
 
 	/** Adjust the night exposure (brightness setting). */
-	void AdjustExposure(float DeltaEV) { NightExposureEV = FMath::Clamp(NightExposureEV + DeltaEV, -3.f, 6.f); }
+	void AdjustExposure(float DeltaEV) { NightExposureEV = FMath::Clamp(NightExposureEV + DeltaEV, -3.f, 10.f); }
 	float GetExposure() const { return NightExposureEV; }
 
 	// --- -shdrifttest: handling runs with no obstacles and tarmac everywhere
@@ -148,8 +148,11 @@ public:
 	bool bZen = false;
 	/** Story mode: broad daylight. The headlights stay off (L puts the main beam on), the grading is neutral. */
 	void SetDaylight(bool bOn) { bDaylight = bOn; }
+	/** Headlights and the dash lit whatever the light outside (the midsummer night). */
+	void SetLightsForced(bool bOn) { bLightsForced = bOn; }
 	bool IsDaylight() const { return bDaylight; }
 	static constexpr float DefaultDayExposure = 2.3f;
+	static constexpr float DefaultNightExposure = 2.3f;
 	bool bHandlingTest = false;
 	ESHSurface TestSurface = ESHSurface::Asphalt;
 	void TestPlace(const FVector& Location, float YawDeg, float SpeedKmh);
@@ -318,6 +321,7 @@ private:
 	float AlertFlash = 0.f;     // rumble strip / near miss widening
 	float NightExposureEV = 2.3f;
 	bool bDaylight = false;
+	bool bLightsForced = false;
 
 	// --- head
 	float LookYaw = 0.f, LookPitch = 0.f, LookIdle = 0.f;

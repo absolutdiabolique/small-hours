@@ -310,7 +310,7 @@ Or start straight into it with `-shzen`:
 ## Story mode: real roads by day
 
 Press **S** on the title screen (gamepad **X**) for the chapter list. Or start straight into a chapter
-with `-shstory=bigsur` or `-shstory=tahoe`:
+with `-shstory=<route>` (`bigsur`, `tahoe`, `hogback`, `gtts`, `trollstigen`):
 
 ```bash
 "/Users/Shared/Epic Games/UE_5.9/Engine/Binaries/Mac/UnrealEditor.app/Contents/MacOS/UnrealEditor" "$PWD/smallhours.uproject" -game -windowed -ResX=1600 -ResY=900 -shstory=bigsur
@@ -322,6 +322,21 @@ Each chapter is a daytime drive along a real stretch of road, built from public 
 |---|---|---|---|---|
 | One · *The Coast Road* | CA 1, the Cabrillo Highway, Big Sur | Rocky Point → the terrace below Point Sur | 7.7 mi | 20 September, 5:36 pm |
 | Two · *The East Shore* | NV SR 28, Lake Tahoe | just south of Incline Village → above Secret Harbor | 5.5 mi | 14 July, 10:15 am |
+| Three · *The Hogback* | Utah SR 12, Grand Staircase-Escalante | Lookout Escalante → Haymaker Bench | 6.9 mi | 17 October, 4:54 pm |
+| Four · *Going-to-the-Sun* | Going-to-the-Sun Road, Glacier National Park | McDonald valley → Logan Pass | 8.8 mi | 18 July, 8:36 am |
+| Five · *Trollstigen* | Fv63, Isterdalen, Norway | the valley floor → the top of the Troll's Ladder | 6.1 mi | 21 June, 1:15 am |
+
+Each road has its own country:
+- **The Hogback**: banded cream and orange sandstone, pinyon and juniper, cottonwoods along the
+  Escalante River and Calf Creek, and the climb onto a ridge that falls away on both sides.
+- **Going-to-the-Sun**: cedar and hemlock low down, subalpine fir and meadows higher up, red and green
+  argillite in beds, snow on the peaks and in the hollows round Logan Pass. Low stone guard walls
+  instead of guardrails; the West Side Tunnel, with its portals; the Loop hairpin. The Weeping Wall
+  pours meltwater onto the road: the windscreen gets it (the wipers come on by themselves) and the road
+  stays wet for a while after. Waterfalls and cascades show where the mapped creeks drop steeply.
+- **Trollstigen**: birch, lush grass and grey gneiss, eleven stacked hairpins and Stigfossen falling
+  beside them. It is the midsummer night: the sun is four degrees under the northern horizon, so the land
+  is lit by the sky alone, shadowless and blue-grey, and the headlights are on (faint against the sky).
 
 - **What's real**:
   - the road's line and its grades;
@@ -331,14 +346,17 @@ Each chapter is a daytime drive along a real stretch of road, built from public 
   - the bridges and their heights: Rocky Creek and Bixby Creek as open-spandrel concrete arches, the
     Little Sur River on piers;
   - the creeks, vista points, coves and headlands, which are named as you pass them;
-  - the Pacific and Lake Tahoe at their real levels.
+  - the Pacific, the fjord and the lakes at their real levels, each lake at its own (the builder finds the
+    flat water in the land cover and the elevation data);
+  - tunnels (the West Side Tunnel) and the cliffs the road runs along (the Weeping Wall).
 
   The sun stands where it really would over that road at that date and time (NOAA's solar position
   formulas): low in the west over the sea at Big Sur, high in the east at Tahoe. The camera's exposure
   follows the sun's strength.
 - **What's made up**: the trees and shrubs (the vegetation meshes, placed by land-cover class), the lake
   bed (the elevation data stops at the water, so its depth is shaped from the distance to shore), the
-  Point Sur light station (a simple stand-in), and the road furniture.
+  Point Sur light station (a simple stand-in), the tunnel portals, the snow (from the height, the way the
+  ground faces and noise, plus the land cover's snow and ice), and the road furniture.
 - **The rules**: as in Zen drive, there's no fatigue, no fuel use and no crashing, and **R** puts you
   back on the road. The headlights are off (**L** for the main beam). The chapter ends at the finish
   line with your time and average speed. Your best time for each chapter is saved and shown in the
@@ -357,17 +375,23 @@ python3 -m venv /tmp/geo && /tmp/geo/bin/pip install numpy pillow
 ```
 
 - **Road**: OpenStreetMap through the Overpass API. It takes the ways of the route's highway number
-  (`ref`), joins them into one line between the route's start and end points, smooths it, and samples
-  it every 4 m. Bridges come from the ways tagged `bridge`, and named places within reach of the road
-  from nodes and areas tagged as beaches, peaks, capes, bays, viewpoints and so on.
+  (`ref`, or a tag `match` such as the road's name), joins them into one line between the route's start
+  and end points (the lead-in and run-out never double back over the stage), smooths it, and samples
+  it every 4 m. Bridges and tunnels come from the ways tagged `bridge` and `tunnel`, and named places
+  within reach of the road from nodes and areas tagged as beaches, peaks, capes, bays, viewpoints,
+  waterfalls, cliffs, saddles and so on. Creeks and rivers (`waterway`) are kept as lines, for the
+  waterfalls.
 - **Terrain**: AWS Terrain Tiles (Terrarium PNGs, mostly USGS 3DEP lidar here). Zoom 15 (about 5 m)
   for a 1.6 km corridor around the road, zoom 12 (about 60 m) for the far grid. The road's own
   height is the terrain averaged across the carriageway, smoothed, and kept within the route's
   grade limit, and the game cuts and fills the ground to it.
 - **Land cover**: ESA WorldCover 2021 (10 m), read in place from its public cloud-optimised GeoTIFFs
   with HTTP range requests, so only the tiles needed are downloaded.
-- **Adding a route**: add an entry to `ROUTES` (highway ref, bounding box, start and end points,
-  water level, biome) and a chapter in `SHStory.h`.
+- **Water**: an explicit water level for the route (the sea, Lake Tahoe), plus every flat patch of
+  water in the land cover, each at its own level, with its bed carved from the distance to shore.
+  Holes in the elevation data (Norway's tiles have some) are filled from their neighbours.
+- **Adding a route**: add an entry to `ROUTES` (highway ref or tag match, bounding box, start and end
+  points, water, biome: `coast`, `sierra`, `desert`, `glacier` or `fjord`) and a chapter in `SHStory.h`.
 
 The ground, stone and water materials (`M_SH_Terrain`, `M_SH_Stone`, `M_SH_Water`) come from
 `Scripts/sh_build_route_materials.py`; run it like the other build scripts (step 6 of *Rebuilding the
@@ -394,6 +418,26 @@ Two fixes in the road's shaping of the ground (`ASHRouteRoad::GroundZ`):
 Terrain Tiles (USGS 3DEP and others); land cover © ESA WorldCover 2021 (CC BY 4.0). The chapter's
 title card shows this line too.
 
+### Graphics settings
+
+**Settings → Graphics** (from the pause menu) changes the picture while you watch; the line under the
+title shows the frame rate and the resolution TSR is rendering at. It is saved with the other settings.
+
+| Setting | Choices | What it changes |
+|---|---|---|
+| Quality | Low, Medium, High, Ultra (Custom once you change one of the four below) | all four below at once |
+| Resolution | Automatic, 100%, 85%, 70%, 50% | Automatic lets TSR pick the resolution that holds the frame rate limit (55–100%); the others fix it |
+| Frame rate limit | 30, 60, 120, none | `t.MaxFPS`, and the frame time Automatic resolution aims for |
+| VSync | off, on | |
+| Shadows | Low … Ultra | the engine's shadow quality, and the sun's virtual shadow map resolution |
+| Trees and draw distance | Low … Ultra | the engine's foliage and view distance quality; Nanite's triangle size; how many trees are planted (45%, 70%, all, all) and how far they draw (1.2 km, 2.2 km, all the way), as new road is built |
+| Effects | Low … Ultra | the engine's effects, reflections and shading quality (clouds, sky, fog, screen-space reflections), and the volumetric fog's grid |
+| Post-processing | Low … Ultra | the engine's post-processing and anti-aliasing quality |
+
+High is what the game was tuned at. Low and Medium use the engine's Medium and High levels (its Low turns
+the sun's shadows and the clouds off); High and Ultra use Epic, with Ultra adding finer shadows, finer
+Nanite triangles and the denser fog grid. `-shgfx=<0..3>` starts at a given preset, for testing.
+
 ### Frame rate
 
 The aim is 60 fps at 1080p on this Mac (Apple M6, 12-core GPU). What it took:
@@ -410,22 +454,32 @@ The aim is 60 fps at 1080p on this Mac (Apple M6, 12-core GPU). What it took:
   fits the frame into 16.6 ms, between 55% and native. Quiet stretches get the sharper image.
 - **Volumetric fog**: no conservative-depth pre-pass, and a coarser grid (12 px cells, 96 slices). That
   saves about 2 ms, with no visible change to the fog banks or the headlight beams.
+- **The sun's shadow reach**: the virtual shadow map's clipmap stops at 5 km (level 19) instead of the
+  engine's 42 km. Past that the mountains still shade their own far sides; they just cast no shadows. The
+  shadow pass went from 3.6 to 2.9 ms on Going-to-the-Sun, and every mode gained 2–6 fps.
+- **Twilight headlights**: at Trollstigen the beams are faint against the sky, so the shadowed one stops
+  casting shadows (its shadow map is redrawn every frame).
 - **Textures on runtime meshes**: the terrain, water and road meshes built in code give the texture
   streamer nothing to go on, so their textures had stayed at the lowest mips. They're now held at full
   resolution (`SHAssets::KeepTexturesResident`, a few MB). That costs no frame time and sharpens the
   road and ground in every mode.
 
-Measured at 1920×1080 in the editor's `-game` mode (a packaged Shipping build is a little faster):
+Measured at 1920×1080 in the editor's `-game` mode at the High preset, with no frame rate limit (a
+packaged Shipping build is a little faster):
 
 | Mode | Average fps | GPU time per frame | TSR's render resolution | Notes |
 |---|---|---|---|---|
-| Story: Big Sur | 61 | 15.0 ms | 71% | 3 km drive at the advisory speed |
-| Story: Lake Tahoe | 62 | 15.3 ms | 58% | the same |
-| Zen drive | 59 | 15.2 ms | 62% | the slowest 2 s: 50 fps |
-| Night trial (`-shautotest`) | 61 | 16.0 ms | 67% | 53–55 in the opening forest, 43–51 in the crash sequence |
+| Story: Big Sur | 66 | 15.0 ms | 76% | 1.7 km autopilot drive from the start |
+| Story: Lake Tahoe | 66 | 15.1 ms | 61% | the same |
+| Story: the Hogback | 78 | 12.7 ms | 100% | the same; measured before the shadow reach change |
+| Story: Going-to-the-Sun | 65 | 15.3 ms | 69% | the same; the heaviest forest |
+| Story: Trollstigen | 67 | 14.8 ms | 94% | the same; measured before the shadow reach change |
+| Zen drive | 66 | 15.0 ms | 69% | the slowest 2 s: 62 fps |
+| Night trial (`-shautotest`) | 63 | 15.7 ms | 70% | 58 in the opening forest, 44–54 in the crash sequence |
 
-Another heavy job ran on the machine during some of these runs, so they are slightly pessimistic. Every
-drive logs a few single frames of up to 0.1 s, as new stretches of road and terrain are built.
+The presets on Going-to-the-Sun: Low 69 fps at 96% resolution, High 65 at 69%, Ultra 53 at 63%.
+
+Every drive logs a few single frames of up to 0.1 s, as new stretches of road and terrain are built.
 
 ## Rebuilding the world
 
@@ -562,13 +616,17 @@ about 2.5 minutes and covers about 30 km, with the last few kilometres at dawn. 
 `SH_Z*_drive` screenshots. Every 2 s it logs `zentest` lines: frame rate and the worst frame,
 lane position and surface, plus streaming stats (road generated, chunks, tiles, instances, build times).
 
-`-shstory=<bigsur|tahoe> -shroutetest` surveys a story chapter on autopilot, then quits after about
+`-shstory=<route> -shroutetest` surveys a story chapter on autopilot, then quits after about
 3 minutes. It saves screenshots (`SH_R*`):
-- the chapter menu and the title card;
+- the chapter menu, the graphics menu and the title card;
 - the start, ahead and to the right;
-- 90 m before each bridge;
-- each vista point and bay;
+- 90 m before each bridge; before and inside each tunnel;
+- each vista point, bay, hairpin, cliff, pass and nearby waterfall;
 - the finish card.
+
+It then drives the first 1.6 km or so on the autopilot and logs the frame rate, with the car's position
+every 5 s. Add `-shperf` for the drive alone, `-shprofilegpu` for a GPU profile 25 s into it, and
+`-shgfx=<0..3>` to test a quality preset. The tests run without the frame rate limit.
 
 Then it drives 3 km at the road's advisory speed and logs `routetest: frame time` (game, render and GPU
 time per frame, and the dynamic resolution's average) and `routetest: drove` (average fps, worst
@@ -657,9 +715,9 @@ Things that only break in a cooked build:
 - Buildings and road furniture are still primitive shapes.
 - The vegetation meshes are big on disk: the conifer's source asset is about 1.5 GB. Raise
   `FOLIAGE_THINNING` in `Scripts/sh_build_vegetation.py` to make them smaller.
-- Frame rate at 1920×1080 on this Mac: about 60 fps on average in every mode, by letting the render
-  resolution fall as low as 55% (see *Frame rate* under *Story mode*). The night stage's opening forest
-  runs at 53–55 fps, and the crash sequence dips into the 40s.
+- Frame rate at 1920×1080 on this Mac, at the High preset: 63–78 fps on average in every mode, by letting
+  the render resolution fall as low as 55% (see *Frame rate* under *Story mode*). The crash sequence dips
+  into the 40s. Ultra doesn't hold 60 in the densest forest.
 - Zen drive: building happens on the game thread, so a frame that builds a lot (a jump, *Back on
   the road*) stalls briefly. Coarse terrain tiles show small cracks against finer ones on steep rock,
   hidden by skirts. Terrain more than 14 km back along the road loses the road's cut if it is rebuilt.
@@ -675,6 +733,10 @@ Things that only break in a cooked build:
 - Audio is one mono synth voice (no spatialisation), so the whisper and knocks don't come from a
   direction, and the heartbeat is mostly below what laptop speakers play: use headphones.
 - Perception-slip eyes in the trees read as pale glints when they land inside the headlight pool.
+- Story mode: the tunnel portals are rock blocks and boulders, not the real masonry; the stone guard
+  walls are plain blocks. The waterfalls are flat ribbons on the ground's surface, so a sheer fall is a
+  streak down the rock rather than a free-falling curtain. Snow is placed by rule, not from the day's
+  real snow cover.
 
 ## Code map (`Source/smallhours/`)
 
@@ -688,10 +750,10 @@ Things that only break in a cooked build:
 | `SHPhantoms` | perception slips: eyes, the figure, headlights, signs, the passenger, knocks, alarm, clock |
 | `SHRoad` | the stage: layout from bend tables (forest / ledge / mountainside sections), road mesh, terrain heights (road cross-sections blended into the far mountains), vegetation and rock placement, guardrails, rest stop, time controls, road queries and advisory speeds |
 | `SHZenRoad` | Zen drive: endless self-avoiding road generator, streamed terrain quadtree, per-stretch road meshes, vegetation and furniture |
-| `SHRouteRoad` | story mode's real roads: loads a `.shroute` file (road line, bridges, places, terrain grids, land cover) into the Zen road's streaming, and adds the cut-and-fill ground, land-cover colours and planting, water, bridges and landmarks |
-| `SHStory.h` | the story chapters: route, title, date and time of day, haze, text |
+| `SHRouteRoad` | story mode's real roads: loads a `.shroute` file (road line, bridges, tunnels, places, terrain grids, land cover, water bodies, streams) into the Zen road's streaming, and adds the cut-and-fill ground, each country's colours, snow and planting, lakes at their own levels, bridges, tunnels, waterfalls and landmarks |
+| `SHStory.h` | the story chapters: route, title, date and time of day, haze, headlights, text |
 | `SHRoadMath.h` | road cross-section, ground profiles and noise shared by the stage and the Zen road |
-| `SHSkyDirector` | moon, sun/dawn, sky atmosphere, volumetric clouds, sky light, fog and fog banks, the star map (drawn at load), rain cloud |
+| `SHSkyDirector` | moon, sun/dawn, sky atmosphere, volumetric clouds, sky light, fog and fog banks, the star map (drawn at load), rain cloud, story mode's daylight and the midsummer twilight |
 | `SHTraffic` | oncoming cars: the stage's schedule and Zen's, driving the other lane, braking and the horn, main-beam flashes, glare and the pass-by sound levels; the broken-down car and its hazards |
 | `SHGhost` | the best run: recording, saving and loading, and its tail lights ahead of you |
 | `SHRain` | rain on the car: windscreen drops (a texture drawn every frame), the wipers and what they clear, rain streaks in the headlights |

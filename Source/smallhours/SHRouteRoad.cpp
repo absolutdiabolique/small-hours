@@ -72,7 +72,108 @@ namespace
 		return P;
 	}
 
+	// The Escalante canyons in October: pale tan sand flats and grey blackbrush, cream and buff Navajo sandstone
+	// slickrock, orange where it breaks away, pink sand in the washes, dark pinyon and juniper.
+	const FPalette& DesertPalette()
+	{
+		static const FPalette P = {
+			FromSRGB(150, 134, 104), FromSRGB(118, 114, 88), FromSRGB(96, 92, 72), FromSRGB(146, 114, 84), FromSRGB(66, 72, 50),
+			FromSRGB(178, 146, 112), FromSRGB(184, 140, 102), FromSRGB(188, 146, 106), FromSRGB(130, 126, 120), FromSRGB(138, 108, 80)};
+		return P;
+	}
+
+	// Glacier in July: green subalpine meadows, alder and huckleberry, dark cedar, hemlock and fir, red and
+	// green-grey Belt argillite in layers, grey scree.
+	const FPalette& GlacierPalette()
+	{
+		static const FPalette P = {
+			FromSRGB(102, 116, 60), FromSRGB(80, 106, 50), FromSRGB(64, 84, 46), FromSRGB(66, 58, 42), FromSRGB(30, 46, 30),
+			FromSRGB(124, 108, 100), FromSRGB(116, 98, 92), FromSRGB(142, 132, 118), FromSRGB(110, 108, 104), FromSRGB(92, 86, 76)};
+		return P;
+	}
+
+	// Isterdalen at midsummer: lush grass, birch scrub and heather, grey gneiss walls and scree, river gravel.
+	const FPalette& FjordPalette()
+	{
+		static const FPalette P = {
+			FromSRGB(98, 124, 58), FromSRGB(78, 118, 52), FromSRGB(72, 92, 52), FromSRGB(72, 80, 48), FromSRGB(46, 70, 36),
+			FromSRGB(120, 120, 114), FromSRGB(98, 100, 100), FromSRGB(132, 130, 122), FromSRGB(112, 112, 110), FromSRGB(72, 72, 66)};
+		return P;
+	}
+
+	/** Everything that differs between the routes' countries. */
+	struct FLook
+	{
+		const FPalette* Pal = nullptr;
+		FLinearColor Rock;                         // M_SH_Stone colour for the boulders and crags
+		float RockLayers = 0.f, RockScale = 250.f, RockRough = 0.85f;
+		float Cut = 1.5f, Fill = 1.25f;            // the steepest the road's cut stands above it, and its fill below
+		float NearTrees = 0.45f;                   // share of roadside tree spots that get a tree
+		float SnowLine = -1.f, SnowFull = 0.f;     // m: snow patches begin; the ground is white
+		bool bStoneWalls = false;
+		FLinearColor Wall;
+		FLinearColor Asphalt, Shoulder;
+		float CanyonFloor = -1e9f;                 // m: below this, trees are the cottonwoods by the water
+		float RockFrom = 0.82f;                    // normal Z: steeper than this is bare rock
+		float Strata = 0.f, StrataHeight = 10.f;   // bands in the rock: strength, thickness (m)
+		FLinearColor StrataColor;                  // the other colour of the bands
+	};
+
+	const FLook& LookFor(ESHBiome B)
+	{
+		static FLook Looks[5];
+		static bool bInit = false;
+		if (!bInit)
+		{
+			bInit = true;
+			FLook& C = Looks[int32(ESHBiome::Coast)];
+			C.Pal = &CoastPalette();
+			C.Rock = FromSRGB(100, 93, 84); C.RockLayers = 0.8f; C.RockScale = 220.f; C.RockRough = 0.88f;   // sandstone and schist
+			C.Cut = 1.5f; C.Fill = 1.25f; C.NearTrees = 0.55f;
+			C.Asphalt = FLinearColor(0.15f, 0.15f, 0.155f); C.Shoulder = FLinearColor(0.19f, 0.18f, 0.165f);
+			FLook& S = Looks[int32(ESHBiome::Sierra)];
+			S = C;
+			S.Pal = &SierraPalette();
+			S.Rock = FromSRGB(118, 114, 106); S.RockLayers = 0.15f; S.RockScale = 260.f; S.RockRough = 0.8f;   // pale granite
+			S.Cut = 1.25f; S.Fill = 0.95f; S.NearTrees = 0.35f;
+			FLook& D = Looks[int32(ESHBiome::Desert)];
+			D = C;
+			D.Pal = &DesertPalette();
+			D.Rock = FromSRGB(184, 136, 96); D.RockLayers = 1.f; D.RockScale = 420.f; D.RockRough = 0.85f;    // cross-bedded sandstone
+			D.Cut = 2.4f; D.Fill = 1.0f; D.NearTrees = 0.3f;   // sandstone stands nearly sheer
+			D.Asphalt = FLinearColor(0.17f, 0.16f, 0.15f); D.Shoulder = FLinearColor(0.24f, 0.21f, 0.18f);   // chip seal
+			D.CanyonFloor = 1660.f;
+			D.RockFrom = 0.95f;                          // slickrock shows on any slope
+			D.Strata = 0.55f; D.StrataHeight = 7.f; D.StrataColor = FromSRGB(170, 100, 62);   // cream and orange cross-beds
+			FLook& G = Looks[int32(ESHBiome::Glacier)];
+			G = C;
+			G.Pal = &GlacierPalette();
+			G.Rock = FromSRGB(120, 98, 92); G.RockLayers = 0.9f; G.RockScale = 240.f; G.RockRough = 0.82f;    // red argillite in beds
+			G.Cut = 2.0f; G.Fill = 1.1f; G.NearTrees = 0.5f;
+			G.SnowLine = 2080.f; G.SnowFull = 2700.f;   // mid-July: a few patches round Logan Pass, the peaks still white
+			G.bStoneWalls = true; G.Wall = FromSRGB(118, 108, 98);
+			G.RockFrom = 0.86f;
+			G.Strata = 0.6f; G.StrataHeight = 16.f; G.StrataColor = FromSRGB(96, 104, 94);     // red and green argillite
+			G.Asphalt = FLinearColor(0.14f, 0.14f, 0.145f); G.Shoulder = FLinearColor(0.17f, 0.16f, 0.15f);
+			FLook& F = Looks[int32(ESHBiome::Fjord)];
+			F = C;
+			F.Pal = &FjordPalette();
+			F.Rock = FromSRGB(100, 101, 100); F.RockLayers = 0.35f; F.RockScale = 220.f; F.RockRough = 0.75f;  // banded gneiss
+			F.Cut = 1.9f; F.Fill = 1.0f; F.NearTrees = 0.45f;
+			F.SnowLine = 700.f; F.SnowFull = 1150.f;    // midsummer: snow lying on the plateau and the tops
+			F.bStoneWalls = true; F.Wall = FromSRGB(112, 112, 108);
+			F.RockFrom = 0.84f;
+			F.Strata = 0.2f; F.StrataHeight = 5.f; F.StrataColor = FromSRGB(76, 78, 80);       // banded gneiss
+			F.Asphalt = FLinearColor(0.13f, 0.13f, 0.135f); F.Shoulder = FLinearColor(0.17f, 0.17f, 0.16f);
+		}
+		return Looks[FMath::Clamp(int32(B), 0, 4)];
+	}
+
+	const FLinearColor SnowColor = FLinearColor(0.80f, 0.83f, 0.88f);
+
 	constexpr float Bench = 750.f;   // the road's own ground: asphalt, shoulder and ditch (cm from the centreline)
+	constexpr float TunnelHalf = 420.f;   // half the tunnel bore, wall to wall (cm)
+	constexpr float TunnelRoof = 1000.f;  // the least ground over the road in a tunnel (cm): bore and rock
 }
 
 ASHRouteRoad::ASHRouteRoad()
@@ -143,19 +244,67 @@ bool ASHRouteRoad::LoadRoute()
 	Title = H->GetStringField(TEXT("title"));
 	Place = H->GetStringField(TEXT("place"));
 	H->TryGetStringField(TEXT("attribution"), Attribution);
-	H->TryGetStringField(TEXT("biome"), Biome);
-	bCoast = Biome != TEXT("sierra");
+	H->TryGetStringField(TEXT("biome"), BiomeName);
+	Biome = BiomeName == TEXT("sierra") ? ESHBiome::Sierra : BiomeName == TEXT("desert") ? ESHBiome::Desert
+		: BiomeName == TEXT("glacier") ? ESHBiome::Glacier : BiomeName == TEXT("fjord") ? ESHBiome::Fjord : ESHBiome::Coast;
 	const TSharedPtr<FJsonObject> Origin = H->GetObjectField(TEXT("origin"));
 	OriginLat = Origin->GetNumberField(TEXT("lat"));
 	OriginLon = Origin->GetNumberField(TEXT("lon"));
 	StartD = float(H->GetNumberField(TEXT("start"))) * 100.f;
 	FinishD = float(H->GetNumberField(TEXT("finish"))) * 100.f;
-	const TArray<TSharedPtr<FJsonValue>>& Water = H->GetArrayField(TEXT("water"));
-	if (Water.Num() > 0)
+	// The water: the sea or the big lake the route is about first, then the lakes found in the land cover.
+	for (const TSharedPtr<FJsonValue>& V : H->GetArrayField(TEXT("water")))
 	{
-		const TSharedPtr<FJsonObject> W = Water[0]->AsObject();
-		WaterLevel = float(W->GetNumberField(TEXT("z"))) * 100.f;
-		bLake = W->GetStringField(TEXT("kind")) == TEXT("lake");
+		const TSharedPtr<FJsonObject> W = V->AsObject();
+		FWaterBody Body;
+		Body.Level = float(W->GetNumberField(TEXT("z"))) * 100.f;
+		Body.bLake = W->GetStringField(TEXT("kind")) == TEXT("lake");
+		bool bAuto = false;
+		W->TryGetBoolField(TEXT("auto"), bAuto);
+		if (!bAuto && WaterLevel < -1e8f)
+		{
+			WaterLevel = Body.Level;
+			bLake = Body.bLake;
+		}
+		Waters.Add(Body);
+	}
+	// Which water body each cell is in or next to (older route files have one body and no grids).
+	{
+		auto LoadWater = [&](const TCHAR* Name, FGrid& G)
+		{
+			G.Water.SetNumUninitialized(G.NX * G.NY);
+			if (!Blob(Name, int64(G.NX) * G.NY, G.Water.GetData())) G.Water.Reset();
+		};
+		LoadWater(TEXT("fine_water"), Fine);
+		LoadWater(TEXT("far_water"), Far);
+		bWaterGrids = Far.Water.Num() > 0;
+	}
+	const TArray<TSharedPtr<FJsonValue>>* TunnelList = nullptr;
+	if (H->TryGetArrayField(TEXT("tunnels"), TunnelList))
+	{
+		for (const TSharedPtr<FJsonValue>& V : *TunnelList)
+		{
+			const TSharedPtr<FJsonObject> T = V->AsObject();
+			FSHRouteTunnel Tn;
+			Tn.D0 = float(T->GetNumberField(TEXT("d0"))) * 100.f;
+			Tn.D1 = float(T->GetNumberField(TEXT("d1"))) * 100.f;
+			Tn.Cover = float(T->GetNumberField(TEXT("cover"))) * 100.f;
+			Tunnels.Add(Tn);
+		}
+	}
+	const TArray<TSharedPtr<FJsonValue>>* StreamList = nullptr;
+	if (H->TryGetArrayField(TEXT("streams"), StreamList))
+	{
+		for (const TSharedPtr<FJsonValue>& V : *StreamList)
+		{
+			const TSharedPtr<FJsonObject> O = V->AsObject();
+			FStream St;
+			O->TryGetStringField(TEXT("name"), St.Name);
+			O->TryGetBoolField(TEXT("river"), St.bRiver);
+			const TArray<TSharedPtr<FJsonValue>>& Pts = O->GetArrayField(TEXT("pts"));
+			for (int32 K = 0; K + 1 < Pts.Num(); K += 2) St.Pts.Add(FVector2D(Pts[K]->AsNumber(), Pts[K + 1]->AsNumber()) * 100.0);
+			if (St.Pts.Num() >= 3) Streams.Add(MoveTemp(St));
+		}
 	}
 	for (const TSharedPtr<FJsonValue>& V : H->GetArrayField(TEXT("bridges")))
 	{
@@ -176,11 +325,15 @@ bool ASHRouteRoad::LoadRoute()
 		P.Distance = float(F->GetNumberField(TEXT("d"))) * 100.f;
 		P.Pos = FVector2D(F->GetNumberField(TEXT("x")), F->GetNumberField(TEXT("y"))) * 100.0;
 		P.Offset = float(F->GetNumberField(TEXT("off"))) * 100.f;
+		double D0 = 0.0, D1 = 0.0;
+		P.D0 = F->TryGetNumberField(TEXT("d0"), D0) ? float(D0) * 100.f : P.Distance;
+		P.D1 = F->TryGetNumberField(TEXT("d1"), D1) ? float(D1) * 100.f : P.Distance;
 		Places.Add(P);
 	}
 
 	Samples.Reset();
 	Bridge.SetNumZeroed(N);
+	Tunnel.SetNumZeroed(N);
 	for (int32 I = 0; I < N; ++I)
 	{
 		FSample S;
@@ -188,11 +341,14 @@ bool ASHRouteRoad::LoadRoute()
 		S.ZRaw = float(S.P.Z);
 		S.Cliff = 0.f;
 		S.Shelf = 0.f;
-		Bridge[I] = Raw[I * 4 + 3] > 0.5f ? 1 : 0;
+		const float Flag = Raw[I * 4 + 3];   // 1 a bridge deck, 2 in a tunnel
+		Bridge[I] = (Flag > 0.5f && Flag < 1.5f) ? 1 : 0;
+		Tunnel[I] = Flag > 1.5f ? 1 : 0;
 		Samples.Add(S);
 	}
-	UE_LOG(LogTemp, Log, TEXT("SmallHours route: %s (%s), %d samples, %.2f km, stage %.2f km, fine grid %dx%d @ %.0f m, far %dx%d @ %.0f m, %d bridges, %d places"),
-		*Title, *Place, N, (N - 1) * ZenStep / 100000.f, (FinishD - StartD) / 100000.f, Fine.NX, Fine.NY, Fine.Cell, Far.NX, Far.NY, Far.Cell, Bridges.Num(), Places.Num());
+	UE_LOG(LogTemp, Log, TEXT("SmallHours route: %s (%s), %s, %d samples, %.2f km, stage %.2f km, fine grid %dx%d @ %.0f m, far %dx%d @ %.0f m, %d bridges, %d tunnels, %d places, %d water bodies, %d streams"),
+		*Title, *Place, *BiomeName, N, (N - 1) * ZenStep / 100000.f, (FinishD - StartD) / 100000.f, Fine.NX, Fine.NY, Fine.Cell, Far.NX, Far.NY, Far.Cell,
+		Bridges.Num(), Tunnels.Num(), Places.Num(), Waters.Num(), Streams.Num());
 	return true;
 }
 
@@ -238,14 +394,16 @@ void ASHRouteRoad::PrepareSamples()
 	Rails.SetNumZeroed(N);
 	for (int32 I = 0; I < N; ++I)
 	{
-		if (Bridge[I]) continue;
+		if (Bridge[I] || Tunnel[I]) continue;
 		const FSample& S = Samples[I];
 		for (int32 Side = -1; Side <= 1; Side += 2)
 		{
 			const FVector2D R = S.R() * float(Side);
 			auto DropAt = [&](float L) { return float(S.P.Z) - DataHeight(S.P.X + R.X * L, S.P.Y + R.Y * L); };
 			const bool bSteep = DropAt(1100.f) > 450.f || DropAt(1600.f) > 750.f || DropAt(2400.f) > 1300.f;
-			const bool bWater = DataHeight(S.P.X + R.X * 1600.f, S.P.Y + R.Y * 1600.f) < WaterLevel + 50.f && float(S.P.Z) - WaterLevel < 1500.f;
+			const double WX = S.P.X + R.X * 1600.f, WY = S.P.Y + R.Y * 1600.f;
+			const float WL = WaterLevelAt(WX, WY);
+			const bool bWater = DataHeight(WX, WY) < WL + 50.f && float(S.P.Z) - WL < 1500.f;
 			if (bSteep || bWater) Rails[I] |= Side < 0 ? 1 : 2;
 		}
 	}
@@ -262,7 +420,7 @@ void ASHRouteRoad::PrepareSamples()
 				int32 J = I;
 				while (J + 1 < N && ((Rails[J + 1] & Bit) != 0) == bOn) ++J;
 				const int32 Len = J - I + 1;
-				if (bFill && !bOn && Len < 10 && I > 0 && J < N - 1) for (int32 Q = I; Q <= J; ++Q) if (!Bridge[Q]) Rails[Q] |= Bit;
+				if (bFill && !bOn && Len < 10 && I > 0 && J < N - 1) for (int32 Q = I; Q <= J; ++Q) if (!Bridge[Q] && !Tunnel[Q]) Rails[Q] |= Bit;
 				if (!bFill && bOn && Len < 12) for (int32 Q = I; Q <= J; ++Q) Rails[Q] &= ~Bit;
 				I = J + 1;
 			}
@@ -326,9 +484,6 @@ void ASHRouteRoad::Build()
 	if (!WaterMat) WaterMat = SHAssets::Lit(this, FLinearColor(0.01f, 0.05f, 0.09f));
 	SHAssets::KeepTexturesResident(GroundMat);
 	SHAssets::KeepTexturesResident(WaterMat);
-	// Daylight road: grey Californian asphalt, white edge lines, double yellow centre line.
-	AsphaltMat = SHAssets::Surface(this, FLinearColor(0.15f, 0.15f, 0.155f));
-	ShoulderMat = SHAssets::Surface(this, FLinearColor(0.19f, 0.18f, 0.165f));
 	MarksMat = SHAssets::Lit(this, FLinearColor(0.75f, 0.75f, 0.72f));
 	CentreMat = SHAssets::Lit(this, FLinearColor(0.85f, 0.55f, 0.04f));
 	// Weathered concrete, galvanized guardrail steel (M_SH_Stone, from Scripts/sh_build_route_materials.py).
@@ -365,16 +520,25 @@ void ASHRouteRoad::Build()
 	{
 		bLoaded = true;
 	}
-	const FPalette& Pal = bCoast ? CoastPalette() : SierraPalette();
+	const FLook& L = LookFor(Biome);
+	const FPalette& Pal = *L.Pal;
+	// Daylight road: the country's asphalt, white edge lines, double yellow centre line (Norway's are yellow too).
+	AsphaltMat = SHAssets::Surface(this, L.Asphalt);
+	ShoulderMat = SHAssets::Surface(this, L.Shoulder);
 	VergeMat = SHAssets::Surface(this, Pal.Bare * 0.85f);
-	// Big Sur's weathered sandstone and schist, the Sierra's pale granite.
-	RockMat = bCoast ? Stone(FromSRGB(100, 93, 84), 1.f, 0.8f, 220.f, 0.88f, 0.f) : Stone(FromSRGB(118, 114, 106), 1.f, 0.15f, 260.f, 0.8f, 0.f);
-	// Roadside trees: Big Sur's canyons are wooded, Tahoe's Jeffrey pine forest is open.
-	if (!bNearTreeOverride) NearTreeKeep = bCoast ? 0.55f : 0.35f;
+	RockMat = Stone(L.Rock, 1.f, L.RockLayers, L.RockScale, L.RockRough, 0.f);
+	TunnelMat = Stone(L.Rock * 0.55f, 1.f, L.RockLayers, L.RockScale * 0.6f, 0.95f, 0.f);
+	FallsMat = LoadObject<UMaterialInterface>(nullptr, TEXT("/Game/Environment/Materials/M_SH_Falls.M_SH_Falls"));
+	bStoneWalls = L.bStoneWalls;
+	if (bStoneWalls) WallMat = Stone(L.Wall, 1.f, 0.25f, 110.f, 0.88f, 0.f);
+	// Roadside trees: Big Sur's canyons are wooded, Tahoe's Jeffrey pine forest is open, the desert sparse.
+	if (!bNearTreeOverride) NearTreeKeep = L.NearTrees;
 	PrepareSamples();
 	BuildBridges();
+	BuildTunnels();
 	BuildEnds();
 	BuildLandmarks();
+	BuildFalls();
 
 	FocusIndex = FMath::Clamp(int32(StartD / ZenStep), 0, Samples.Num() - 1);
 	Focus = Samples[FocusIndex].P;
@@ -429,6 +593,86 @@ uint8 ASHRouteRoad::CoverAt(double X, double Y) const
 	return 30;
 }
 
+const ASHRouteRoad::FWaterBody* ASHRouteRoad::WaterAt(double X, double Y) const
+{
+	if (Waters.Num() == 0) return nullptr;
+	if (!bWaterGrids) return &Waters[0];
+	const double Xm = X / 100.0, Ym = Y / 100.0;
+	auto In = [&](const FGrid& G) -> int32
+	{
+		if (G.Water.Num() != G.NX * G.NY || G.NX == 0) return -1;
+		const int32 IX = FMath::RoundToInt((Xm - G.X0) / G.Cell), IY = FMath::RoundToInt((Ym - G.Y0) / G.Cell);
+		if (IX < 0 || IY < 0 || IX >= G.NX || IY >= G.NY) return -1;
+		return G.Water[IY * G.NX + IX];
+	};
+	int32 W = In(Fine);
+	if (W < 0) W = In(Far);
+	return (W > 0 && W <= Waters.Num()) ? &Waters[W - 1] : nullptr;
+}
+
+float ASHRouteRoad::WaterLevelAt(double X, double Y) const
+{
+	const FWaterBody* W = WaterAt(X, Y);
+	return W ? W->Level : -1e9f;
+}
+
+float ASHRouteRoad::SnowAt(double X, double Y, float Z, const FVector& Nrm, uint8 Cover) const
+{
+	const FLook& L = LookFor(Biome);
+	if (L.SnowLine < 0.f) return 0.f;
+	if (Cover == 70) return 1.f;   // glaciers and snowfields in the land cover
+	const float H = (Z / 100.f - L.SnowLine) / (L.SnowFull - L.SnowLine);   // 0 at the snow line, 1 where it lies everywhere
+	if (H < -0.6f) return 0.f;
+	// Patches: snow lasts in the hollows and on ground that faces north (Y is south), and slides off the crags.
+	const FVector2D Pm(X / 100.0, Y / 100.0);
+	const float Patch = FMath::PerlinNoise2D(Pm / 110.0) * 0.6f + FMath::PerlinNoise2D(Pm / 29.0) * 0.4f;
+	const float North = float(-Nrm.Y);
+	const float Steep = 1.f - float(Nrm.Z);
+	const float V = H + 0.4f * Patch + 0.3f * North - 3.f * Steep;
+	return SmoothStep01((V - 0.15f) / 0.2f);
+}
+
+float ASHRouteRoad::SprayAt(float Distance) const
+{
+	// Meltwater pouring off a cliff onto the road (the Weeping Wall): a cliff that runs along the road.
+	float S = 0.f;
+	for (const FSHRoutePlace& P : Places)
+	{
+		if (P.Kind != TEXT("cliff") || P.D1 <= P.D0 + 1000.f || P.Offset > 3000.f) continue;
+		S = FMath::Max(S, FMath::Clamp(FMath::Min(Distance - (P.D0 - 2500.f), (P.D1 + 2500.f) - Distance) / 3000.f, 0.f, 1.f));
+	}
+	return S;
+}
+
+bool ASHRouteRoad::TerrainHole(const FNearGrid& G, double X, double Y, double Cell) const
+{
+	// The terrain cells across a tunnel mouth: the ground steps there from the road's cut to the rock over the
+	// bore, which the portal's wall stands in front of.
+	const FVector2D P(X, Y);
+	bool bNear = false;
+	for (const FSHRouteTunnel& T : Tunnels)
+	{
+		for (const float D : {T.D0, T.D1})
+		{
+			if (FVector2D::DistSquared(P, FVector2D(At(FMath::RoundToInt(D / ZenStep)).P)) < FMath::Square(2500.0 + Cell)) bNear = true;
+		}
+	}
+	if (!bNear) return false;
+	int32 I; float Lat, Dist, RZ;
+	if (!Nearest(G, X, Y, I, Lat, Dist, RZ) || FMath::Abs(Lat) > 800.f) return false;
+	const FSample& S = At(I);
+	const float Along = I * ZenStep + float(FVector2D::DotProduct(P - FVector2D(S.P), S.T));
+	for (const FSHRouteTunnel& T : Tunnels)
+	{
+		const int32 GA = FMath::CeilToInt(T.D0 / ZenStep), GB = FMath::FloorToInt(T.D1 / ZenStep);
+		for (const float Portal : {(GA - 0.5f) * ZenStep, (GB + 0.5f) * ZenStep})
+		{
+			if (FMath::Abs(Along - Portal) < 0.75f * float(Cell) + 50.f) return true;
+		}
+	}
+	return false;
+}
+
 float ASHRouteRoad::GroundZ(const FNearGrid& G, double X, double Y) const
 {
 	const float H = DataHeight(X, Y);
@@ -437,6 +681,13 @@ float ASHRouteRoad::GroundZ(const FNearGrid& G, double X, double Y) const
 	const FSample& S = At(I);
 	const float Ext = Lat < 0.f ? S.ExtL : S.ExtR;
 	if (Dist >= Ext) return H;
+	if (IsTunnel(I))
+	{
+		// Rock over the tunnel: at least the bore and a few metres above it, whatever the data says (the
+		// elevation data rounds off the narrow spur the West Side Tunnel goes through).
+		const float W = 1.f - SmoothStep01((FMath::Abs(Lat) - 900.f) / 1600.f);
+		return H + FMath::Max(0.f, RoadZ + TunnelRoof - H) * W;
+	}
 	if (IsBridge(I))
 	{
 		// Clear ground under the deck; the abutments close the gap at the ends.
@@ -453,7 +704,7 @@ float ASHRouteRoad::GroundZ(const FNearGrid& G, double X, double Y) const
 		// Cut into the hillside above, filled below, at the steepest the ground stands at.
 		const float D = A - Bench;
 		const float Edge = RoadZ + ProfileZ(Bench);
-		const float Cut = bCoast ? 1.5f : 1.25f, Fill = bCoast ? 1.25f : 0.95f;
+		const float Cut = LookFor(Biome).Cut, Fill = LookFor(Biome).Fill;
 		// On a side that falls away, no lip above the road within the first 25-45 m (see Downhill).
 		const float Dn = Downhill.IsValidIndex(I - Base) ? (Lat < 0.f ? Downhill[I - Base].X : Downhill[I - Base].Y) * (1.f - SmoothStep01((D - 2500.f) / 2000.f)) : 0.f;
 		const float Up = Edge + FMath::Lerp(Cut, 0.04f, Dn) * D, Down = Edge - Fill * D;
@@ -481,12 +732,22 @@ bool ASHRouteRoad::RailAt(int32 G, int32 Side) const
 	return (Rails[L] & (Side < 0 ? 1 : 2)) != 0;
 }
 
-FLinearColor ASHRouteRoad::GroundColor(double X, double Y, float Z, float NormalZ, int32 Level) const
+FLinearColor ASHRouteRoad::GroundColor(double X, double Y, float Z, const FVector& Normal, int32 Level) const
 {
-	const FPalette& P = bCoast ? CoastPalette() : SierraPalette();
+	const FLook& L = LookFor(Biome);
+	const FPalette& P = *L.Pal;
+	const float NormalZ = float(Normal.Z);
 	const uint8 Cover = CoverAt(X, Y);
 	const FVector2D Pm(X / 100.0, Y / 100.0);
 	const float Patch = FMath::PerlinNoise2D(Pm / 140.0) * 0.6f + FMath::PerlinNoise2D(Pm / 37.0) * 0.4f;   // -1..1
+	// The rock, banded where the country is layered: the beds run level, warped a little over the distance.
+	FLinearColor Rock = P.Rock * (0.9f + 0.2f * Patch);
+	if (L.Strata > 0.f)
+	{
+		const float T = Z / 100.f + 5.f * FMath::PerlinNoise2D(Pm / 400.0) + 1.5f * FMath::PerlinNoise2D(Pm / 60.0);
+		const float Band = FMath::Sin(T * 2.f * PI / L.StrataHeight) * 0.7f + FMath::Sin(T * 2.f * PI / (L.StrataHeight * 0.37f)) * 0.3f;
+		Rock = FMath::Lerp(Rock, L.StrataColor * (0.9f + 0.2f * Patch), L.Strata * SmoothStep01(Band * 1.5f + 0.5f));
+	}
 	FLinearColor C;
 	switch (Cover)
 	{
@@ -503,7 +764,8 @@ FLinearColor ASHRouteRoad::GroundColor(double X, double Y, float Z, float Normal
 		C = P.Built;
 		break;
 	case 60: case 70:
-		C = P.Bare;
+		C = P.Bare * (0.92f + 0.12f * Patch);
+		if (Biome == ESHBiome::Desert) C = FMath::Lerp(C, Rock, 0.6f);   // bare ground here is slickrock
 		break;
 	case 80:
 		C = P.Bed;
@@ -513,13 +775,15 @@ FLinearColor ASHRouteRoad::GroundColor(double X, double Y, float Z, float Normal
 		break;
 	}
 	// Steep ground is bare rock; the waterline is sand.
-	const float Steep = SmoothStep01((0.82f - NormalZ) / 0.16f);
-	C = FMath::Lerp(C, P.Rock * (0.9f + 0.2f * Patch), Steep);
-	if (WaterLevel > -1e8f)
+	const float Steep = SmoothStep01((L.RockFrom - NormalZ) / 0.16f);
+	C = FMath::Lerp(C, Rock, Steep);
+	const float Snow = SnowAt(X, Y, Z, Normal, Cover);
+	if (Snow > 0.f) C = FMath::Lerp(C, SnowColor * (1.06f - 0.1f * Patch), Snow);
+	if (const FWaterBody* W = WaterAt(X, Y))
 	{
-		const float Above = Z - WaterLevel;
-		const float Beach = 1.f - SmoothStep01((Above - (bLake ? 150.f : 250.f)) / 200.f);
-		C = FMath::Lerp(C, bCoast ? FMath::Lerp(P.Sand, P.Rock, Steep) : FMath::Lerp(P.Sand, P.Bare, Steep), Beach * (Above > -100.f ? 1.f : 0.f));
+		const float Above = Z - W->Level;
+		const float Beach = 1.f - SmoothStep01((Above - (W->bLake ? 150.f : 250.f)) / 200.f);
+		C = FMath::Lerp(C, Biome == ESHBiome::Coast ? FMath::Lerp(P.Sand, P.Rock, Steep) : FMath::Lerp(P.Sand, P.Bare, Steep), Beach * (Above > -100.f ? 1.f : 0.f));
 		if (Above < -100.f) C = P.Bed;
 	}
 	return C * (0.92f + 0.16f * Patch);
@@ -529,44 +793,74 @@ void ASHRouteRoad::ColorTile(const FIntVector& Key, FMeshBuffers& B)
 {
 	for (int32 I = 0; I < B.V.Num(); ++I)
 	{
-		B.C[I] = Enc(GroundColor(B.V[I].X, B.V[I].Y, float(B.V[I].Z), float(B.N[I].Z), Key.X));
+		B.C[I] = Enc(GroundColor(B.V[I].X, B.V[I].Y, float(B.V[I].Z), FVector(B.N[I]), Key.X));
 	}
 }
 
 void ASHRouteRoad::TileExtras(const FIntVector& Key, const FBox2D& Rect, double Cell, int32 N, const TArray<float>& Z, UProceduralMeshComponent* Mesh)
 {
-	if (WaterLevel < -1e8f || !Mesh) return;
+	if (Waters.Num() == 0 || !Mesh) return;
 	const int32 NR = N + 2;
 	auto ZAt = [&](int32 IX, int32 IY) { return Z[(IY + 1) * NR + IX + 1]; };
+	// Which water body each vertex is in or beside (-1: none).
+	TArray<int16> Body;
+	Body.SetNumUninitialized(N * N);
+	bool bAny = false;
+	for (int32 IY = 0; IY < N; ++IY)
+	{
+		for (int32 IX = 0; IX < N; ++IX)
+		{
+			const FWaterBody* W = WaterAt(Rect.Min.X + IX * Cell, Rect.Min.Y + IY * Cell);
+			Body[IY * N + IX] = W ? int16(W - Waters.GetData()) : int16(-1);
+			bAny |= W != nullptr;
+		}
+	}
+	if (!bAny)
+	{
+		Mesh->ClearMeshSection(1);
+		return;
+	}
 	FMeshBuffers W;
 	TArray<int32> Index;
 	Index.Init(-1, N * N);
+	TArray<int16> IndexBody;
+	IndexBody.Init(-1, N * N);
 	const float Margin = 60.f;
-	// Shallow water over sand is clear turquoise; deep water dark blue. The sea is greener near the rocks.
-	// (Water's own colour is dark: the sky's reflection, from the material, does the rest.)
-	const FLinearColor Shallow = bLake ? FromSRGB(40, 128, 126) : FromSRGB(56, 108, 98);
-	const FLinearColor Mid = bLake ? FromSRGB(18, 84, 122) : FromSRGB(28, 78, 92);
-	const FLinearColor Deep = bLake ? FromSRGB(8, 32, 78) : FromSRGB(14, 40, 64);
-	auto Vertex = [&](int32 IX, int32 IY)
+	auto Vertex = [&](int32 IX, int32 IY, int32 Wi)
 	{
-		int32& Idx = Index[IY * N + IX];
-		if (Idx >= 0) return Idx;
-		const float Depth = (WaterLevel - ZAt(IX, IY)) / 100.f;   // m (negative: the vertex is over dry land)
+		const int32 K = IY * N + IX;
+		if (Index[K] >= 0 && IndexBody[K] == Wi) return Index[K];
+		const FWaterBody& WB = Waters[Wi];
+		// Shallow water over sand is clear turquoise; deep water dark blue. The sea is greener near the rocks.
+		// (Water's own colour is dark: the sky's reflection, from the material, does the rest.)
+		const FLinearColor Shallow = WB.bLake ? FromSRGB(40, 128, 126) : FromSRGB(56, 108, 98);
+		const FLinearColor Mid = WB.bLake ? FromSRGB(18, 84, 122) : FromSRGB(28, 78, 92);
+		const FLinearColor Deep = WB.bLake ? FromSRGB(8, 32, 78) : FromSRGB(14, 40, 64);
+		const float Depth = (WB.Level - ZAt(IX, IY)) / 100.f;   // m (negative: the vertex is over dry land)
 		FLinearColor C = Depth < 4.f ? FMath::Lerp(Shallow, Mid, SmoothStep01(Depth / 4.f))
-			: FMath::Lerp(Mid, Deep, SmoothStep01((Depth - 4.f) / (bLake ? 30.f : 25.f)));
+			: FMath::Lerp(Mid, Deep, SmoothStep01((Depth - 4.f) / (WB.bLake ? 30.f : 25.f)));
 		// Alpha: surf and ripples along the shore.
-		C.A = 1.f - SmoothStep01(Depth / (bLake ? 0.6f : 2.5f));
-		Idx = W.Add(FVector(Rect.Min.X + IX * Cell, Rect.Min.Y + IY * Cell, WaterLevel), FVector::UpVector);
+		C.A = 1.f - SmoothStep01(Depth / (WB.bLake ? 0.6f : 2.5f));
+		const int32 Idx = W.Add(FVector(Rect.Min.X + IX * Cell, Rect.Min.Y + IY * Cell, WB.Level), FVector::UpVector);
 		W.C[Idx] = Enc(C);
+		Index[K] = Idx;
+		IndexBody[K] = int16(Wi);
 		return Idx;
 	};
 	for (int32 IY = 0; IY < N - 1; ++IY)
 	{
 		for (int32 IX = 0; IX < N - 1; ++IX)
 		{
+			// The water of this cell: the highest body any corner is in.
+			int32 Wi = -1;
+			for (const int32 K : {IY * N + IX, IY * N + IX + 1, (IY + 1) * N + IX, (IY + 1) * N + IX + 1})
+			{
+				if (Body[K] >= 0 && (Wi < 0 || Waters[Body[K]].Level > Waters[Wi].Level)) Wi = Body[K];
+			}
+			if (Wi < 0) continue;
 			const float Lo = FMath::Min(FMath::Min(ZAt(IX, IY), ZAt(IX + 1, IY)), FMath::Min(ZAt(IX, IY + 1), ZAt(IX + 1, IY + 1)));
-			if (Lo > WaterLevel + Margin) continue;
-			W.Quad(Vertex(IX, IY), Vertex(IX, IY + 1), Vertex(IX + 1, IY), Vertex(IX + 1, IY + 1));
+			if (Lo > Waters[Wi].Level + Margin) continue;
+			W.Quad(Vertex(IX, IY, Wi), Vertex(IX, IY + 1, Wi), Vertex(IX + 1, IY, Wi), Vertex(IX + 1, IY + 1, Wi));
 		}
 	}
 	if (W.T.Num() == 0)
@@ -633,9 +927,13 @@ struct ASHRouteRoad::FDress
 
 void ASHRouteRoad::PlantAt(FDress& D, double X, double Y, float RoadDist, float Z, float Slope, uint8 Cover, FRandomStream& R, bool bNearRoad)
 {
-	if (Z < WaterLevel + 40.f) return;
+	if (Z < WaterLevelAt(X, Y) + 40.f) return;
+	const FLook& Lk = LookFor(Biome);
+	// Nothing grows through the snow (but trees stand in it).
+	const float Nz = 1.f / FMath::Sqrt(1.f + Slope * Slope);
+	const float Snow = Lk.SnowLine > 0.f ? SnowAt(X, Y, Z, FVector(0.f, 0.f, Nz), Cover) : 0.f;
 	auto BaseZ = [](UStaticMesh* M) { return M ? float(M->GetBoundingBox().Min.Z) : 0.f; };
-	auto Tree = [&](bool bBroad, float MinH, float MaxH)
+	auto Tree = [&](bool bBroad, float MinH, float MaxH, float Wide = 1.f)
 	{
 		UInstancedStaticMeshComponent* C = bBroad ? D.Broadleaf : D.Conifers;
 		if (!C || RoadDist < 760.f || Slope > 1.0f) return;
@@ -644,7 +942,7 @@ void ASHRouteRoad::PlantAt(FDress& D, double X, double Y, float RoadDist, float 
 		const float Target = R.FRandRange(MinH, MaxH);
 		const float S = Target / (bBroad ? D.BroadleafH : D.ConiferH);
 		const FRotator Rot(R.FRandRange(-2.f, 2.f), R.FRandRange(0.f, 360.f), R.FRandRange(-2.f, 2.f));
-		C->AddInstance(FTransform(Rot, FVector(X, Y, Z - 25.f - BaseZ(M) * S), FVector(S * R.FRandRange(0.9f, 1.15f), S * R.FRandRange(0.9f, 1.15f), S)), true);
+		C->AddInstance(FTransform(Rot, FVector(X, Y, Z - 25.f - BaseZ(M) * S), FVector(S * Wide * R.FRandRange(0.9f, 1.15f), S * Wide * R.FRandRange(0.9f, 1.15f), S)), true);
 		if (D.Trunks && RoadDist < 4500.f)
 		{
 			const float TrunkR = Target * 0.016f;
@@ -653,7 +951,7 @@ void ASHRouteRoad::PlantAt(FDress& D, double X, double Y, float RoadDist, float 
 	};
 	auto Low = [&](UInstancedStaticMeshComponent* C, float MeshH, float MinH, float MaxH)
 	{
-		if (!C || RoadDist < 650.f || Slope > 1.3f) return;
+		if (!C || RoadDist < 650.f || Slope > 1.3f || Snow > 0.4f) return;
 		const float S = R.FRandRange(MinH, MaxH) / MeshH;
 		C->AddInstance(FTransform(FRotator(0, R.FRandRange(0.f, 360.f), 0), FVector(X, Y, Z - 5.f - BaseZ(C->GetStaticMesh()) * S), FVector(S)), true);
 	};
@@ -668,7 +966,105 @@ void ASHRouteRoad::PlantAt(FDress& D, double X, double Y, float RoadDist, float 
 		((D.RocksSolid && RoadDist < 1500.f) ? D.RocksSolid : D.Rocks)->AddInstance(FTransform(Rot, Loc, FVector(S, S, S * R.FRandRange(0.6f, 1.0f))), true);
 	};
 	const float U = R.FRand();
-	if (bCoast)
+	if (Biome == ESHBiome::Desert)
+	{
+		// Cottonwoods on the canyon floor by the river and the creek; pinyon and juniper (squat, dark, round)
+		// on the benches and in the cracks of the slickrock; blackbrush, sage and rabbitbrush between.
+		const bool bFloor = Z < Lk.CanyonFloor * 100.f;
+		switch (Cover)
+		{
+		case 10:
+			if (bFloor) { if (U < 0.7f) Tree(true, 9.f * 100.f, 16.f * 100.f); else if (U < 0.85f) Low(D.Shrubs, D.ShrubH, 100.f, 250.f); }
+			else if (U < 0.55f) Tree(false, 3.5f * 100.f, 7.f * 100.f, 1.7f);
+			else if (U < 0.78f) Low(D.Shrubs, D.ShrubH, 60.f, 140.f);
+			else if (U < 0.84f) Rock(150.f, 500.f, 0.35f);
+			break;
+		case 20:
+			if (U < 0.36f) Low(D.Shrubs, D.ShrubH, 50.f, 130.f);
+			else if (U < 0.66f) Tree(false, 2.5f * 100.f, 6.f * 100.f, 1.8f);
+			else if (U < 0.72f) Rock(120.f, 450.f, 0.35f);
+			else if (U < 0.78f && bNearRoad) Low(D.Plants, D.PlantH, 30.f, 70.f);
+			break;
+		case 30: case 40: case 90: case 100:
+			if (U < 0.24f) Low(D.Shrubs, D.ShrubH, 40.f, 100.f);
+			else if (U < 0.40f) Tree(false, 2.5f * 100.f, 5.5f * 100.f, 1.8f);
+			else if (U < 0.52f && bNearRoad) Low(D.Plants, D.PlantH, 25.f, 60.f);
+			break;
+		case 60:
+			if (U < 0.16f) Tree(false, 2.f * 100.f, 5.f * 100.f, 1.9f);
+			else if (U < 0.28f) Low(D.Shrubs, D.ShrubH, 35.f, 90.f);
+			else if (U < 0.35f) Rock(150.f, 600.f, 0.4f);
+			break;
+		default:
+			break;
+		}
+		return;
+	}
+	if (Biome == ESHBiome::Glacier)
+	{
+		// Old western redcedar and hemlock low down; subalpine fir and spruce, narrow spires, higher up; alder
+		// and huckleberry thickets; meadows of beargrass; krummholz clumps near the pass; scree and crags.
+		const bool bLow = Z < 1500.f * 100.f;
+		switch (Cover)
+		{
+		case 10:
+			if (bLow) { if (U < 0.62f) Tree(false, 18.f * 100.f, 38.f * 100.f); else if (U < 0.7f) Tree(true, 8.f * 100.f, 15.f * 100.f); else if (U < 0.84f) Low(D.Shrubs, D.ShrubH, 100.f, 250.f); }
+			else if (U < 0.62f) Tree(false, 7.f * 100.f, 18.f * 100.f, 0.7f);
+			else if (U < 0.8f) Low(D.Shrubs, D.ShrubH, 80.f, 200.f);
+			else if (U < 0.86f) Rock(150.f, 500.f, 0.35f);
+			break;
+		case 20:
+			if (U < 0.55f) Low(D.Shrubs, D.ShrubH, 80.f, 220.f);
+			else if (U < 0.66f) Tree(false, 4.f * 100.f, 10.f * 100.f, 0.7f);
+			else if (U < 0.72f) Rock(150.f, 500.f, 0.35f);
+			break;
+		case 30: case 40: case 90: case 100:
+			if (U < 0.35f && bNearRoad) Low(D.Plants, D.PlantH, 40.f, 90.f);
+			else if (U < 0.42f) Low(D.Shrubs, D.ShrubH, 60.f, 150.f);
+			else if (U < 0.47f && Snow < 0.3f) Tree(false, 3.f * 100.f, 9.f * 100.f, 0.75f);
+			else if (U < 0.5f) Rock(120.f, 400.f, 0.35f);
+			break;
+		case 60: case 70:
+			if (U < 0.3f && Snow < 0.5f) Rock(150.f, 700.f, 0.3f);
+			else if (U < 0.36f) Low(D.Shrubs, D.ShrubH, 40.f, 110.f);
+			break;
+		default:
+			break;
+		}
+		return;
+	}
+	if (Biome == ESHBiome::Fjord)
+	{
+		// Birch in the valley and up the lower wall, a few pines and spruces on the valley floor, willow and
+		// juniper scrub, grass and heather; the gneiss shed into boulders and scree.
+		switch (Cover)
+		{
+		case 10:
+			if (U < 0.6f) Tree(true, 6.f * 100.f, 13.f * 100.f, 0.85f);
+			else if (U < 0.74f && Z < 500.f * 100.f) Tree(false, 10.f * 100.f, 20.f * 100.f);
+			else if (U < 0.88f) Low(D.Shrubs, D.ShrubH, 70.f, 200.f);
+			break;
+		case 20:
+			if (U < 0.5f) Low(D.Shrubs, D.ShrubH, 60.f, 200.f);
+			else if (U < 0.62f) Tree(true, 3.f * 100.f, 7.f * 100.f, 0.9f);
+			else if (U < 0.68f) Rock(120.f, 450.f, 0.35f);
+			break;
+		case 30: case 40: case 90: case 100:
+			if (U < 0.35f && bNearRoad) Low(D.Plants, D.PlantH, 30.f, 80.f);
+			else if (U < 0.42f) Low(D.Shrubs, D.ShrubH, 50.f, 140.f);
+			else if (U < 0.45f && Snow < 0.3f) Tree(true, 4.f * 100.f, 8.f * 100.f, 0.9f);
+			else if (U < 0.48f) Rock(120.f, 500.f, 0.35f);
+			break;
+		case 60: case 70:
+			if (U < 0.35f && Snow < 0.5f) Rock(150.f, 800.f, 0.3f);
+			else if (U < 0.45f) Low(D.Shrubs, D.ShrubH, 40.f, 100.f);
+			break;
+		default:
+			break;
+		}
+		return;
+	}
+	if (Biome == ESHBiome::Coast)
 	{
 		switch (Cover)
 		{
@@ -745,7 +1141,7 @@ void ASHRouteRoad::DressChunk(int32 G0, int32 G1, FChunk& Out, FRandomStream& R,
 		for (int32 Side = -1; Side <= 1; Side += 2)
 		{
 			const float Ext = Side < 0 ? S.ExtL : S.ExtR;
-			for (int32 K = 0; K < 7; ++K)
+			for (int32 K = 0; K < FMath::RoundToInt(7.f * GTreeDensity); ++K)
 			{
 				const float Lat = K == 0 ? R.FRandRange(620.f, 1200.f) : R.FRandRange(1000.f + (K - 1) * 650.f, 1700.f + (K - 1) * 650.f);
 				if (Lat > Ext + 3000.f) continue;
@@ -756,7 +1152,7 @@ void ASHRouteRoad::DressChunk(int32 G0, int32 G1, FChunk& Out, FRandomStream& R,
 				PlantAt(D, P.X, P.Y, RD, Z, Slope(P.X, P.Y), CoverAt(P.X, P.Y), R, true);
 			}
 			// Granite boulders along the lake shore and in the shallows (Sand Harbor).
-			if (bLake && R.FRand() < 0.5f)
+			if (bLake && Biome == ESHBiome::Sierra && R.FRand() < 0.5f)
 			{
 				const float Lat = R.FRandRange(1500.f, 9000.f);
 				const FVector2D P = FVector2D(S.P) + T * R.FRandRange(0.f, ZenStep) + Rt * (Side * Lat);
@@ -786,7 +1182,8 @@ void ASHRouteRoad::BuildForest(const FIntPoint& Cell)
 	FRandomStream R(Cell.X * 92821 + Cell.Y * 68917 + 5);
 	FDress D;
 	D.Init(this, Out, false);
-	for (int32 K = 0; K < 520; ++K)
+	const int32 Count = FMath::RoundToInt(520.f * GTreeDensity);
+	for (int32 K = 0; K < Count; ++K)
 	{
 		const double X = R.FRandRange(Rect.Min.X, Rect.Max.X), Y = R.FRandRange(Rect.Min.Y, Rect.Max.Y);
 		int32 I; float Lat, Dist, RZ;
@@ -795,7 +1192,7 @@ void ASHRouteRoad::BuildForest(const FIntPoint& Cell)
 		const float Z = GroundZ(NG, X, Y);
 		const float DX = GroundZ(NG, X + 150.0, Y) - GroundZ(NG, X - 150.0, Y), DY = GroundZ(NG, X, Y + 150.0) - GroundZ(NG, X, Y - 150.0);
 		PlantAt(D, X, Y, RD, Z, FMath::Sqrt(DX * DX + DY * DY) / 300.f, CoverAt(X, Y), R, false);
-		if (bLake && K % 4 == 0)
+		if (bLake && Biome == ESHBiome::Sierra && K % 4 == 0)
 		{
 			const float Above = Z - WaterLevel;
 			if (Above > -250.f && Above < 350.f && D.Rocks)
@@ -947,6 +1344,237 @@ void ASHRouteRoad::BuildBridges()
 		}
 		UE_LOG(LogTemp, Log, TEXT("SmallHours route: bridge %s, %.0f m, deck %.0f m above the ground (%s)"), *Br.Name, (Br.D1 - Br.D0) / 100.f, Height / 100.f, Height > 2500.f ? TEXT("arch") : TEXT("piers"));
 	}
+}
+
+void ASHRouteRoad::BuildTunnels()
+{
+	// A bore through the rock: walls and an arched roof of dark rock, and at each end a portal, a wall of rock
+	// round the arch that stands in front of the step the terrain takes from the road's cut to the rock above.
+	if (Tunnels.Num() == 0) return;
+	UInstancedStaticMeshComponent* Lining = NewISM(SHAssets::Cube(), TunnelMat, true, true, Fixed);
+	UInstancedStaticMeshComponent* Portal = NewISM(SHAssets::Cube(), RockMat, true, true, Fixed);
+	UInstancedStaticMeshComponent* Crags = BoulderMesh ? NewISM(BoulderMesh, RockMat, false, true, Fixed) : nullptr;
+	auto Pos = [&](float D, float Lat, float Up)
+	{
+		const FVector P = LocationAt(D, Lat);
+		return P + FVector(0, 0, Up);
+	};
+	auto Tan = [&](float D) { return (LocationAt(D + 100.f, 0.f) - LocationAt(D - 100.f, 0.f)).GetSafeNormal(); };
+	constexpr float Spring = 430.f, Crown = 610.f;   // the arch springs from the walls at 4.3 m and rises to 6.1 m
+	for (const FSHRouteTunnel& T : Tunnels)
+	{
+		const int32 GA = FMath::CeilToInt(T.D0 / ZenStep), GB = FMath::FloorToInt(T.D1 / ZenStep);
+		const float PA = (GA - 0.5f) * ZenStep, PB = (GB + 0.5f) * ZenStep;   // the portals
+		// The bore, in 2 m pieces from portal to portal.
+		const int32 Pieces = FMath::Max(1, FMath::CeilToInt((PB - PA) / 200.f));
+		for (int32 K = 0; K < Pieces; ++K)
+		{
+			const float D0 = FMath::Lerp(PA, PB, float(K) / Pieces), D1 = FMath::Lerp(PA, PB, float(K + 1) / Pieces);
+			const FVector X = (LocationAt(D1, 0.f) - LocationAt(D0, 0.f)).GetSafeNormal();
+			const float Len = float(FVector::Dist(LocationAt(D0, 0.f), LocationAt(D1, 0.f))) + 4.f;
+			for (int32 Side = -1; Side <= 1; Side += 2)
+			{
+				const FVector Mid = (Pos(D0, Side * (TunnelHalf + 60.f), 0.f) + Pos(D1, Side * (TunnelHalf + 60.f), 0.f)) * 0.5f;
+				Lining->AddInstance(FTransform(FRotationMatrix::MakeFromXZ(X, FVector::UpVector).Rotator(), Mid + FVector(0, 0, (Spring - 120.f) * 0.5f),
+					FVector(Len / 100.f, 1.2f, (Spring + 120.f) / 100.f)), true);
+			}
+			// The roof: an arch of eight facets.
+			const FVector Right = FVector::CrossProduct(FVector::UpVector, X).GetSafeNormal();
+			const FVector Centre = (LocationAt(D0, 0.f) + LocationAt(D1, 0.f)) * 0.5f;
+			for (int32 F = 0; F < 8; ++F)
+			{
+				const float A0 = PI * F / 8.f, A1 = PI * (F + 1) / 8.f;
+				const FVector2D P0(TunnelHalf * FMath::Cos(A0), Spring + (Crown - Spring) * FMath::Sin(A0));
+				const FVector2D P1(TunnelHalf * FMath::Cos(A1), Spring + (Crown - Spring) * FMath::Sin(A1));
+				const FVector2D M = (P0 + P1) * 0.5f, Dir = (P1 - P0).GetSafeNormal(), Out(-Dir.Y, Dir.X);
+				const FVector Across = Right * Dir.X + FVector::UpVector * Dir.Y;
+				const FVector Up3 = -(Right * Out.X + FVector::UpVector * Out.Y);   // away from the bore
+				const FVector C3 = Centre + Right * M.X + FVector::UpVector * M.Y + Up3 * 60.f;
+				Lining->AddInstance(FTransform(FRotationMatrix::MakeFromXY(X, Across).Rotator(), C3, FVector(Len / 100.f, float(FVector2D::Distance(P0, P1)) / 100.f + 0.06f, 1.2f)), true);
+			}
+		}
+		// The portals: piers either side of the arch, the spandrels over it stepped to follow its curve, and a
+		// face of rock up to the ground above.
+		FNearGrid NG;
+		{
+			FBox2D Box(ForceInit);
+			Box += FVector2D(LocationAt(PA, 0.f));
+			Box += FVector2D(LocationAt(PB, 0.f));
+			MakeNearGrid(Box.ExpandBy(6000.0), 17500.f, NG);
+		}
+		for (int32 End = 0; End < 2; ++End)
+		{
+			const float P = End == 0 ? PA : PB;
+			const float Inward = End == 0 ? 1.f : -1.f;
+			const float FaceD = P - Inward * 80.f;   // the wall stands just outside the bore
+			const FVector X = Tan(P) * Inward;
+			const FRotator Rot = FRotationMatrix::MakeFromXZ(X, FVector::UpVector).Rotator();
+			const FVector Base = LocationAt(FaceD, 0.f);
+			// The face reaches up to the highest ground just inside the portal (where the terrain is cut away).
+			float Top = float(Base.Z) + TunnelRoof;
+			for (float Lat = -900.f; Lat <= 900.f; Lat += 150.f)
+			{
+				const FVector Q = LocationAt(P + Inward * 450.f, Lat);
+				Top = FMath::Max(Top, GroundZ(NG, Q.X, Q.Y));
+			}
+			Top += 150.f;
+			const FVector Right = FVector::CrossProduct(FVector::UpVector, X).GetSafeNormal();
+			auto Block = [&](float L0, float L1, float Z0, float Z1)
+			{
+				const FVector C = Base + Right * ((L0 + L1) * 0.5f);
+				Portal->AddInstance(FTransform(Rot, FVector(C.X, C.Y, float(Base.Z) + (Z0 + Z1) * 0.5f), FVector(1.6f, (L1 - L0) / 100.f, (Z1 - Z0) / 100.f)), true);
+			};
+			const float Outer = TunnelHalf + 520.f;
+			Block(-Outer, -TunnelHalf, -250.f, Top - float(Base.Z));
+			Block(TunnelHalf, Outer, -250.f, Top - float(Base.Z));
+			Block(-TunnelHalf, TunnelHalf, Crown, Top - float(Base.Z));
+			for (int32 Step = 0; Step < 4; ++Step)
+			{
+				const float L = TunnelHalf * (1.f - 0.25f * (Step + 1));
+				const float Z = Spring + (Crown - Spring) * FMath::Sqrt(FMath::Max(0.f, 1.f - FMath::Square(L / TunnelHalf)));
+				Block(L, TunnelHalf * (1.f - 0.25f * Step), Z, Crown + 10.f);
+				Block(-TunnelHalf * (1.f - 0.25f * Step), -L, Z, Crown + 10.f);
+			}
+			// Boulders heaped round the face and along its top, so it reads as broken rock and not a wall.
+			if (BoulderMesh)
+			{
+				FRandomStream BR(int32(P) + 31 * End);
+				const float BSize = float(BoulderMesh->GetBoundingBox().GetSize().GetMax());
+				for (int32 K = 0; K < 22; ++K)
+				{
+					const float Lat = BR.FRandRange(-Outer - 200.f, Outer + 200.f);
+					// Over the arch: along the top of the face; beside it: down the sides to the ground.
+					const bool bSide = FMath::Abs(Lat) > TunnelHalf + 150.f;
+					const float Z = bSide ? BR.FRandRange(-100.f, Top - float(Base.Z)) : Top - float(Base.Z) - BR.FRandRange(0.f, 200.f);
+					const float Size = BR.FRandRange(350.f, 900.f);
+					const FVector Q = Base + Right * Lat - X * BR.FRandRange(-120.f, 160.f) + FVector(0, 0, Z);
+					const FRotator BRot(BR.FRandRange(-40.f, 40.f), BR.FRandRange(0.f, 360.f), BR.FRandRange(-40.f, 40.f));
+					Crags->AddInstance(FTransform(BRot, Q, FVector(Size / BSize) * FVector(1.f, 1.f, BR.FRandRange(0.6f, 1.f))), true);
+				}
+			}
+			// A cap of rock over the cut-away cells just inside the portal.
+			const FVector CapC = LocationAt(P + Inward * 260.f, 0.f);
+			Portal->AddInstance(FTransform(Rot, FVector(CapC.X, CapC.Y, float(CapC.Z) + (Crown + 40.f + Top - float(CapC.Z)) * 0.5f),
+				FVector(5.6f, Outer * 2.f / 100.f, FMath::Max(0.5f, (Top - float(CapC.Z) - Crown - 40.f) / 100.f))), true);
+		}
+		UE_LOG(LogTemp, Log, TEXT("SmallHours route: tunnel %.0f - %.0f m (%.0f m)"), PA / 100.f, PB / 100.f, (PB - PA) / 100.f);
+	}
+}
+
+void ASHRouteRoad::BuildFalls()
+{
+	// White water where the mapped streams drop steeply (Stigfossen beside the Troll's Ladder, Haystack Creek,
+	// the cascades off the Garden Wall), laid over the rock as ribbons that widen where the fall is hardest;
+	// and the meltwater streaming down the Weeping Wall onto the road.
+	if (!FallsMat) return;
+	FMeshBuffers M;
+	int32 FallPoints = 0;
+	for (const FStream& St : Streams)
+	{
+		const int32 N = St.Pts.Num();
+		if (N < 4) continue;
+		FBox2D Box(ForceInit);
+		for (const FVector2D& P : St.Pts) Box += P;
+		FNearGrid NG;
+		MakeNearGrid(Box.ExpandBy(3000.0), 17500.f, NG);
+		TArray<float> Zs;
+		Zs.SetNumUninitialized(N);
+		for (int32 I = 0; I < N; ++I) Zs[I] = DataHeight(St.Pts[I].X, St.Pts[I].Y);
+		int32 PrevL = -1, PrevC = -1, PrevR = -1;
+		float U = 0.f;
+		for (int32 I = 0; I < N; ++I)
+		{
+			const int32 IA = FMath::Max(I - 1, 0), IB = FMath::Min(I + 1, N - 1);
+			const float Run = float(FVector2D::Distance(St.Pts[IA], St.Pts[IB]));
+			const float Drop = FMath::Abs(Zs[IA] - Zs[IB]);
+			const float Slope = Run > 1.f ? Drop / Run : 0.f;
+			// White water where the bed is steep (a river shows it sooner); broken up along its length, as a
+			// creek shows in flashes between the rocks and the trees.
+			float Strength = St.bRiver ? SmoothStep01((Slope - 0.2f) / 0.4f) : SmoothStep01((Slope - 0.5f) / 0.5f);
+			Strength *= FMath::Clamp(0.55f + 0.9f * FMath::PerlinNoise1D(U * 2.3f + St.Pts[0].X * 1e-3f), 0.f, 1.f);
+			int32 RI; float RL, RD, RZ;
+			if (Nearest(NG, St.Pts[I].X, St.Pts[I].Y, RI, RL, RD, RZ) && RD < 1500.f) Strength = 0.f;   // under the road and its bridges
+			if (I > 0) U += float(FVector2D::Distance(St.Pts[I - 1], St.Pts[I])) / 1500.f;
+			if (Strength < 0.03f)
+			{
+				PrevL = PrevC = PrevR = -1;
+				continue;
+			}
+			const FVector2D T = (St.Pts[IB] - St.Pts[IA]).GetSafeNormal();
+			const FVector2D Nm(-T.Y, T.X);
+			const float W = (St.bRiver ? 800.f : 220.f) * (0.6f + 0.8f * Strength);
+			const float Lift = 30.f + 150.f * FMath::Min(Slope, 1.5f);
+			auto V = [&](const FVector2D& Q, float Alpha)
+			{
+				const int32 Idx = M.Add(FVector(Q.X, Q.Y, DataHeight(Q.X, Q.Y) + Lift), FVector::UpVector);
+				M.C[Idx] = FLinearColor(1.f, 1.f, 1.f, Alpha);
+				return Idx;
+			};
+			const int32 L = V(St.Pts[I] - Nm * (W * 0.5f), 0.85f * Strength);
+			const int32 C = V(St.Pts[I], 0.85f * Strength);
+			const int32 R = V(St.Pts[I] + Nm * (W * 0.5f), 0.85f * Strength);
+			M.UV[L] = FVector2D(U, 0.f);
+			M.UV[C] = FVector2D(U, 0.5f);
+			M.UV[R] = FVector2D(U, 1.f);
+			if (PrevC >= 0)
+			{
+				M.Quad(PrevL, L, PrevC, C);
+				M.Quad(PrevC, C, PrevR, R);
+			}
+			PrevL = L; PrevC = C; PrevR = R;
+			++FallPoints;
+		}
+	}
+	// The Weeping Wall: water streaming down the cut above the road in threads, a couple of metres apart.
+	FRandomStream Rng(77);
+	int32 Threads = 0;
+	for (const FSHRoutePlace& P : Places)
+	{
+		if (P.Kind != TEXT("cliff") || P.D1 <= P.D0 + 1000.f || P.Offset > 3000.f) continue;
+		FNearGrid NG;
+		{
+			FBox2D Box(ForceInit);
+			for (float D = P.D0; D <= P.D1; D += 2000.f) Box += FVector2D(LocationAt(D, 0.f));
+			Box += FVector2D(LocationAt(P.D1, 0.f));
+			MakeNearGrid(Box.ExpandBy(8000.0), 17500.f, NG);
+		}
+		const FVector Lf = LocationAt(0.5f * (P.D0 + P.D1), -2000.f), Rt = LocationAt(0.5f * (P.D0 + P.D1), 2000.f);
+		const float Up = DataHeight(Lf.X, Lf.Y) > DataHeight(Rt.X, Rt.Y) ? -1.f : 1.f;   // the side the cliff rises on
+		for (float D = P.D0; D <= P.D1; D += Rng.FRandRange(150.f, 380.f))
+		{
+			const float W = Rng.FRandRange(50.f, 160.f);
+			const float Height = Rng.FRandRange(1400.f, 3200.f);
+			const float Alpha = Rng.FRandRange(0.55f, 1.f);
+			int32 PL = -1, PR = -1;
+			float U = 0.f;
+			// From the top down to the foot of the cut beside the road.
+			for (float Lat = Height; Lat >= 760.f; Lat -= 160.f)
+			{
+				const FVector A = LocationAt(D - W * 0.5f, Up * Lat), B = LocationAt(D + W * 0.5f, Up * Lat);
+				const int32 IL = M.Add(FVector(A.X, A.Y, GroundZ(NG, A.X, A.Y) + 14.f), FVector::UpVector);
+				const int32 IR = M.Add(FVector(B.X, B.Y, GroundZ(NG, B.X, B.Y) + 14.f), FVector::UpVector);
+				M.C[IL] = M.C[IR] = FLinearColor(1.f, 1.f, 1.f, Alpha * SmoothStep01((Height - Lat) / 400.f + 0.2f));
+				M.UV[IL] = FVector2D(U, 0.f);
+				M.UV[IR] = FVector2D(U, 1.f);
+				if (PL >= 0) M.Quad(PL, IL, PR, IR);
+				PL = IL; PR = IR;
+				U += 160.f / 1500.f;
+			}
+			++Threads;
+		}
+		UE_LOG(LogTemp, Log, TEXT("SmallHours route: %s, water down the %s side from %.0f to %.0f m (%d threads)"), *P.Name, Up < 0.f ? TEXT("left") : TEXT("right"), P.D0 / 100.f, P.D1 / 100.f, Threads);
+	}
+	if (M.T.Num() == 0) return;
+	UProceduralMeshComponent* Mesh = NewObject<UProceduralMeshComponent>(this);
+	Mesh->SetupAttachment(GetRootComponent());
+	Mesh->SetCollisionEnabled(ECollisionEnabled::NoCollision);
+	Mesh->SetCastShadow(false);
+	Mesh->RegisterComponent();
+	AddInstanceComponent(Mesh);
+	Mesh->CreateMeshSection_LinearColor(0, M.V, M.T, M.N, M.UV, M.C, M.Tan, false);
+	Mesh->SetMaterial(0, FallsMat);
+	Fixed.Add(Mesh);
+	UE_LOG(LogTemp, Log, TEXT("SmallHours route: falls and cascades along %d stream points, %d triangles"), FallPoints, M.T.Num() / 3);
 }
 
 void ASHRouteRoad::BuildEnds()

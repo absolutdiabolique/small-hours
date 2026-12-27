@@ -97,6 +97,12 @@ protected:
 	virtual bool RailAt(int32 G, int32 Side) const;
 	/** A bridge deck at sample G (no verges, posts or ground-shaped shoulders). */
 	virtual bool IsBridge(int32 G) const { return false; }
+	/** Sample G is inside a tunnel (no posts, chevrons or guardrails). */
+	virtual bool IsTunnel(int32 G) const { return false; }
+	/** Does any terrain tile need holes (tunnel mouths)? */
+	virtual bool HasTerrainHoles() const { return false; }
+	/** Leave out the terrain cell centred on X, Y (a tunnel mouth: its portal stands there instead). */
+	virtual bool TerrainHole(const FNearGrid& G, double X, double Y, double Cell) const { return false; }
 	/** Height of the verge strips beside the road relative to the centreline (cm). */
 	virtual float VergeZ(int32 G, float Lat) const;
 	/** Vertex colours of a terrain tile (the Zen ground material ignores them). */
@@ -110,6 +116,7 @@ protected:
 	void ComputeExtents(int32 G);
 
 	bool bWhiteReflectors = false;    // US roads: white delineators on both sides
+	bool bStoneWalls = false;         // masonry guard walls instead of steel guardrail (Going-to-the-Sun, Trollstigen)
 	float ChevronCurvature = 1.f / 190.f;   // chevron boards on bends tighter than this (1/m)
 	int32 NumTileLevels = 5;          // 256 m tiles (4 m cells) ... 4096 m (64 m cells)
 	double TileRangeCm = 1200000.0;   // terrain out to 12 km
@@ -153,6 +160,11 @@ protected:
 	void SetupTreeISM(UInstancedStaticMeshComponent* C) const;
 	/** How far trees are drawn (cm; 0: as far as the forest goes). -shtreecull=<metres> overrides it. */
 	float TreeCullCm = 0.f;
+public:
+	/** Graphics settings: share of the trees planted, and how far away they still draw (0: all the way). */
+	static float GTreeDensity;
+	static float GTreeCullCm;
+protected:
 	/** The share of roadside tree spots (first 40 m) that get a tree. -shneartrees=<0..1> overrides it.
 	 *  Close-up foliage is the GPU's biggest cost (Nanite draws every layer of leaf cards), so the roadside is
 	 *  kept about as open as a real forest edge. */
@@ -191,6 +203,7 @@ protected:
 	UPROPERTY() TObjectPtr<UMaterialInterface> ChevronMat;
 	UPROPERTY() TObjectPtr<UMaterialInterface> RailMat;
 	UPROPERTY() TObjectPtr<UMaterialInterface> RailPostMat;
+	UPROPERTY() TObjectPtr<UMaterialInterface> WallMat;     // stone guard walls
 	UPROPERTY() TObjectPtr<UMaterialInterface> HiddenMat;
 	UPROPERTY() TObjectPtr<UMaterialInterface> TrunkMat;
 	UPROPERTY() TObjectPtr<UMaterialInterface> CrownMat;

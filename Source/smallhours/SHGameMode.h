@@ -34,6 +34,15 @@ struct FSHSettings
 	UPROPERTY() int32 Weather = 0;                // 0 changing (showers and fog banks on the stage), 1 clear, 2 rain, 3 fog
 	UPROPERTY() bool bGhost = true;               // the tail lights of your best run
 	UPROPERTY() bool bTraffic = true;             // oncoming cars
+	// Graphics (each level 0 low .. 3 ultra; the preset sets all four)
+	UPROPERTY() int32 GfxPreset = 2;              // 0 low, 1 medium, 2 high, 3 ultra, 4 custom
+	UPROPERTY() int32 GfxResolution = 0;          // 0 automatic (holds the frame rate), 1 100%, 2 85%, 3 70%, 4 50%
+	UPROPERTY() int32 GfxFrameCap = 1;            // 30, 60, 120, none
+	UPROPERTY() bool bVSync = false;
+	UPROPERTY() int32 GfxShadows = 2;
+	UPROPERTY() int32 GfxTrees = 2;               // tree density, draw distance, geometry detail
+	UPROPERTY() int32 GfxEffects = 2;             // clouds, fog, reflections, shading
+	UPROPERTY() int32 GfxPost = 2;                // post-processing and anti-aliasing
 };
 
 UENUM()
@@ -57,7 +66,8 @@ enum class ESHMenu : uint8
 	Crash,
 	Finish,
 	Story,      // choose a story chapter
-	StoryEnd    // a chapter driven to its end
+	StoryEnd,   // a chapter driven to its end
+	Graphics    // graphics settings, from Settings
 };
 
 UCLASS()
@@ -93,6 +103,8 @@ public:
 	void ShowToast(const FString& Text, float Seconds = 4.f);
 	ESHPhase GetPhase() const { return Phase; }
 	ESHMenu GetMenu() const { return Menu; }
+	/** The frame rate and render resolution, for the graphics menu. */
+	FString GetPerfLine() const;
 	int32 GetMenuIndex() const { return MenuIndex; }
 	TArray<FString> GetMenuItems() const;
 	FString GetMenuTitle() const;
@@ -263,6 +275,8 @@ private:
 	bool bLiveTest = false;
 	void UpdateLiveTest(float RealDt);
 	void LoadSettings();
+	/** Puts the graphics settings into effect: the engine's quality levels, and the few settings tuned for this game. */
+	void ApplyGraphics() const;
 	void SaveSettings() const;
 	float SavedExposure = -100.f;
 	bool bGhostTest = false;

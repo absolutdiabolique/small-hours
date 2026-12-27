@@ -29,6 +29,8 @@
 #include "Engine/StaticMeshActor.h"
 #include "Components/StaticMeshComponent.h"
 #include "Engine/Engine.h"
+#include "Scalability.h"
+#include "HAL/IConsoleManager.h"
 #include "Kismet/GameplayStatics.h"
 #include "LandscapeProxy.h"
 #include "EngineUtils.h"
@@ -115,6 +117,15 @@ void ASHGameMode::InitGame(const FString& MapName, const FString& Options, FStri
 		ForcedRain = FMath::Clamp(ForcedRain, 0.f, 1.f);
 	}
 	if (!bAutoTest && !bPhantomTest && !bSymptomTest && !bSymptomVideo && !bLookTest && !bGhostTest && !bTrafficTest && !bLiveTest && !bRadioSurvey) LoadSettings();
+	{
+		// -shgfx=<0..3>: test a quality preset.
+		int32 Gfx = -1;
+		if (FParse::Value(FCommandLine::Get(), TEXT("shgfx="), Gfx) && Gfx >= 0 && Gfx <= 3)
+		{
+			Settings.GfxPreset = Settings.GfxShadows = Settings.GfxTrees = Settings.GfxEffects = Settings.GfxPost = Gfx;
+		}
+	}
+	ApplyGraphics();
 	if (bSymptomVideo)
 	{
 		// Every frame is 1/30 s of game time however long it takes to save, so the clips play back
@@ -537,7 +548,8 @@ void ASHGameMode::SetupStoryWorld()
 	if (Sky) Sky->SetDaylight(Az, El, Ground, C->Haze, C->bClouds);
 	UE_LOG(LogTemp, Log, TEXT("SmallHours story: %s, %s  ·  sun at azimuth %.1f, elevation %.1f (day %d, %.2f h local)"), *C->Number, *C->Title, Az, El, C->DayOfYear, C->LocalHours);
 	Car->SetDaylight(true);
-	StoryBaseEV = Sky ? Sky->GetDayExposure() : ASHCarPawn::DefaultDayExposure;
+	Car->SetLightsForced(C->bLights);
+	StoryBaseEV = (Sky ? Sky->GetDayExposure() : ASHCarPawn::DefaultDayExposure) + C->ExposureOffset;
 	FParse::Value(FCommandLine::Get(), TEXT("shdayev="), SavedDayOffset);   // testing: a brightness offset
 	Car->AdjustExposure(StoryBaseEV + SavedDayOffset - Car->GetExposure());
 	UE_LOG(LogTemp, Log, TEXT("SmallHours story: exposure %.2f EV (sun %.2f, your offset %+.2f)"), Car->GetExposure(), StoryBaseEV, SavedDayOffset);
@@ -567,21 +579,37 @@ void ASHGameMode::UpdateStory(float RealDt)
 		};
 		for (const FSHRouteBridge& B : Route->GetBridges())
 		{
-			if (Q.Distance > B.D0 - 25000.f && Q.Distance < B.D0 && !B.Name.IsEmpty())
+			if (Q.Distance > B.D0 - 25000.f && Q.Distance < B.D0 && !B.Name.IsEmpty() && B.Name != TEXT("Bridge"))
 			{
 				const bool b1932 = B.Name.Contains(TEXT("Bixby")) || B.Name.Contains(TEXT("Rocky Creek"));
 				Offer(B.Name, FString::Printf(TEXT("%s%.0f ft above the creek"), b1932 ? TEXT("built 1932  ·  ") : TEXT(""), B.Height / 30.48f));
 			}
 		}
+		for (const FSHRouteTunnel& T : Route->GetTunnels())
+		{
+			if (Q.Distance > T.D0 - 15000.f && Q.Distance < T.D0) Offer(TEXT("Tunnel"), FString::Printf(TEXT("%.0f ft through the rock"), (T.D1 - T.D0) / 30.48f));
+		}
 		for (const FSHRoutePlace& P : Route->GetPlaces())
 		{
 			const bool bNear = P.Kind == TEXT("stream") || P.Kind == TEXT("viewpoint") || P.Kind == TEXT("bay") || P.Kind == TEXT("beach")
+				|| P.Kind == TEXT("bend") || P.Kind == TEXT("saddle") || P.Kind == TEXT("cliff") || (P.Kind == TEXT("tunnel") && !P.Name.IsEmpty())
+				|| (P.Kind == TEXT("waterfall") && P.Offset < 80000.f)
 				|| (P.Kind == TEXT("cape") && P.Offset < 150000.f) || (P.Kind == TEXT("peak") && P.Name == TEXT("Point Sur"));
 			if (!bNear || Q.Distance < P.Distance - 12000.f || Q.Distance > P.Distance + 3000.f) continue;
 			FString Sub;
 			if (P.Kind == TEXT("stream")) Sub = TEXT("creek crossing");
 			else if (P.Kind == TEXT("viewpoint")) Sub = TEXT("vista point");
 			else if (P.Kind == TEXT("bay")) Sub = TEXT("on the shore below");
+			else if (P.Kind == TEXT("bend")) Sub = TEXT("hairpin");
+			else if (P.Kind == TEXT("tunnel")) Sub = TEXT("tunnel");
+			else if (P.Kind == TEXT("cliff")) Sub = P.Name.Contains(TEXT("Weeping")) ? TEXT("meltwater on the road") : TEXT("cliff");
+			else if (P.Kind == TEXT("waterfall")) Sub = P.Offset < 20000.f ? TEXT("waterfall") : FString::Printf(TEXT("waterfall  ·  %.1f mi off the road"), P.Offset / 160934.f);
+			else if (P.Kind == TEXT("saddle"))
+			{
+				const float Ft = float(Road->LocationAt(P.Distance, 0.f).Z) / 30.48f;
+				Sub = FString::Printf(TEXT("elevation %s ft%s"), *FText::AsNumber(FMath::RoundToInt(Ft / 10.f) * 10).ToString(),
+					P.Name.Contains(TEXT("Logan")) ? TEXT("  ·  Continental Divide") : TEXT(""));
+			}
 			else if (P.Kind == TEXT("cape") || P.Kind == TEXT("peak")) Sub = FString::Printf(TEXT("%.1f mi off the road"), P.Offset / 160934.f);
 			Offer(P.Name, Sub);
 		}
@@ -596,7 +624,7 @@ void ASHGameMode::UpdateStory(float RealDt)
 	}
 
 	// Into the water, or lost far from the road: back on the road.
-	if (Route && Car->GetActorLocation().Z < Route->GetWaterLevel() - 50.f)
+	if (Route && Car->GetActorLocation().Z < Route->WaterLevelAt(Car->GetActorLocation().X, Car->GetActorLocation().Y) - 50.f)
 	{
 		ZenBackOnRoad();
 		ShowToast(TEXT("Back on the road."), 3.f);
@@ -647,6 +675,10 @@ void ASHGameMode::UpdateRouteTest(float RealDt)
 	if (Phase == ESHPhase::Intro && AutoTime > 1.5f && MenuShot == 0) { MenuShot = 1; OpenStoryMenu(); }
 	if (Phase == ESHPhase::Intro && AutoTime > 2.2f && MenuShot == 1) { MenuShot = 2; FScreenshotRequest::RequestScreenshot(TEXT("SH_R0_menu"), true, false); }
 	if (Phase == ESHPhase::Intro && AutoTime > 2.6f && MenuShot == 2) { MenuShot = 3; CloseMenu(); }
+	// The graphics menu, over the view.
+	if (Phase == ESHPhase::Intro && AutoTime > 2.7f && MenuShot == 3) { MenuShot = 4; OpenMenu(ESHMenu::Graphics); MenuIndex = 0; }
+	if (Phase == ESHPhase::Intro && AutoTime > 3.3f && MenuShot == 4) { MenuShot = 5; FScreenshotRequest::RequestScreenshot(TEXT("SH_R0_graphics"), true, false); }
+	if (Phase == ESHPhase::Intro && AutoTime > 3.6f && MenuShot == 5) { MenuShot = 6; CloseMenu(); }
 	static bool bTitleShot = false;
 	if (Phase == ESHPhase::Intro && AutoTime > 4.0f && !bTitleShot)
 	{
@@ -695,9 +727,16 @@ void ASHGameMode::UpdateRouteTest(float RealDt)
 				Shots.Add({B.D0 - 9000.f, 0.f, FString::Printf(TEXT("bridge_%.0f"), B.D0 / 100.f)});
 				Shots.Add({B.D0 - 9000.f, 30.f, FString::Printf(TEXT("bridge_%.0f_right"), B.D0 / 100.f)});
 			}
+			for (const FSHRouteTunnel& T : Route->GetTunnels())
+			{
+				Shots.Add({T.D0 - 6000.f, 0.f, FString::Printf(TEXT("tunnel_%.0f"), T.D0 / 100.f)});
+				Shots.Add({(T.D0 + T.D1) * 0.5f, 0.f, FString::Printf(TEXT("tunnel_%.0f_in"), T.D0 / 100.f)});
+			}
 			for (const FSHRoutePlace& P : Route->GetPlaces())
 			{
-				if ((P.Kind == TEXT("viewpoint") || P.Kind == TEXT("bay")) && P.Distance > Road->GetStartDistance() && P.Distance < Road->GetFinishDistance() - 8000.f)
+				const bool bShoot = P.Kind == TEXT("viewpoint") || P.Kind == TEXT("bay") || P.Kind == TEXT("bend") || P.Kind == TEXT("cliff")
+					|| P.Kind == TEXT("saddle") || (P.Kind == TEXT("waterfall") && P.Offset < 80000.f);
+				if (bShoot && P.Distance > Road->GetStartDistance() && P.Distance < Road->GetFinishDistance() - 8000.f)
 				{
 					Shots.Add({P.Distance, 0.f, FString::Printf(TEXT("%s"), *P.Name.Replace(TEXT(" "), TEXT("")).Left(20))});
 					Shots.Add({P.Distance, 42.f, FString::Printf(TEXT("%s_right"), *P.Name.Replace(TEXT(" "), TEXT("")).Left(20))});
@@ -726,6 +765,13 @@ void ASHGameMode::UpdateRouteTest(float RealDt)
 			GEngine->Exec(GetWorld(), TEXT("ProfileGPU"));
 		}
 		if (DriveStart > 1e8f) return;   // heading for the finish line
+		static float NextTrace = 0.f;
+		if (DriveTime >= NextTrace)
+		{
+			NextTrace += 5.f;
+			const FSHRoadQuery& RQ = Car->GetRoadInfo();
+			UE_LOG(LogTemp, Log, TEXT("SmallHours routetest: t %.0f s  at %.0f m  lateral %.1f m  %.0f km/h  z %.1f m"), DriveTime, RQ.Distance / 100.f, RQ.Lateral / 100.f, Car->GetSpeedKmh(), Car->GetActorLocation().Z / 100.f);
+		}
 		if (DriveTime > 75.f || Car->GetRoadInfo().Distance > DriveStart + 300000.f)
 		{
 			UE_LOG(LogTemp, Log, TEXT("SmallHours routetest: frame time %s"), *GFrameStats.Str());
@@ -940,7 +986,7 @@ void ASHGameMode::OpenMenu(ESHMenu NewMenu)
 {
 	Menu = NewMenu;
 	MenuIndex = 0;
-	const bool bPause = (NewMenu == ESHMenu::Pause || NewMenu == ESHMenu::Settings || NewMenu == ESHMenu::Crash) && Phase != ESHPhase::Intro;
+	const bool bPause = (NewMenu == ESHMenu::Pause || NewMenu == ESHMenu::Settings || NewMenu == ESHMenu::Graphics || NewMenu == ESHMenu::Crash) && Phase != ESHPhase::Intro;
 	if (APlayerController* PC = GetWorld()->GetFirstPlayerController())
 	{
 		PC->SetPause(bPause);
@@ -962,6 +1008,7 @@ void ASHGameMode::TogglePause()
 	if (Phase == ESHPhase::CrashScreen || Phase == ESHPhase::Finished) return;
 	if (Menu == ESHMenu::Story) { CloseMenu(); return; }
 	if (Menu == ESHMenu::None && (Phase == ESHPhase::Driving || Phase == ESHPhase::Napping || Phase == ESHPhase::Intro)) OpenMenu(ESHMenu::Pause);
+	else if (Menu == ESHMenu::Graphics) { SaveSettings(); Menu = ESHMenu::Settings; MenuIndex = 15; }
 	else if (Menu == ESHMenu::Pause || Menu == ESHMenu::Settings || Menu == ESHMenu::Nap) CloseMenu();
 }
 
@@ -971,6 +1018,7 @@ FString ASHGameMode::GetMenuTitle() const
 	{
 	case ESHMenu::Pause: return TEXT("PAUSED");
 	case ESHMenu::Settings: return TEXT("SETTINGS");
+	case ESHMenu::Graphics: return TEXT("GRAPHICS");
 	case ESHMenu::Nap: return TEXT("SLEEP");
 	case ESHMenu::Crash: return GetCrashSummary();
 	case ESHMenu::Finish: return TEXT("");
@@ -1011,7 +1059,25 @@ TArray<FString> ASHGameMode::GetMenuItems() const
 			FString::Printf(TEXT("Ghost of your best run   <  %s  >"), Settings.bGhost ? TEXT("On") : TEXT("Off")),
 			FString::Printf(TEXT("Oncoming traffic   <  %s  >"), Settings.bTraffic ? TEXT("On") : TEXT("Off")),
 			FString::Printf(TEXT("Fatigue speed (testing)   <  %.0fx  >"), Car ? Car->GetFatigue()->TestScale : 1.f),
+			TEXT("Graphics"),
 			TEXT("Back")};
+	case ESHMenu::Graphics:
+	{
+		static const TCHAR* Levels[] = {TEXT("Low"), TEXT("Medium"), TEXT("High"), TEXT("Ultra"), TEXT("Custom")};
+		static const TCHAR* Res[] = {TEXT("Automatic (holds the frame rate)"), TEXT("100%"), TEXT("85%"), TEXT("70%"), TEXT("50%")};
+		static const TCHAR* Caps[] = {TEXT("30 fps"), TEXT("60 fps"), TEXT("120 fps"), TEXT("None")};
+		auto L = [](int32 V) { return Levels[FMath::Clamp(V, 0, 4)]; };
+		return {
+			FString::Printf(TEXT("Quality   <  %s  >"), L(Settings.GfxPreset)),
+			FString::Printf(TEXT("Resolution   <  %s  >"), Res[FMath::Clamp(Settings.GfxResolution, 0, 4)]),
+			FString::Printf(TEXT("Frame rate limit   <  %s  >"), Caps[FMath::Clamp(Settings.GfxFrameCap, 0, 3)]),
+			FString::Printf(TEXT("VSync   <  %s  >"), Settings.bVSync ? TEXT("On") : TEXT("Off")),
+			FString::Printf(TEXT("Shadows   <  %s  >"), L(Settings.GfxShadows)),
+			FString::Printf(TEXT("Trees and draw distance   <  %s  >"), L(Settings.GfxTrees)),
+			FString::Printf(TEXT("Effects (clouds, fog, reflections)   <  %s  >"), L(Settings.GfxEffects)),
+			FString::Printf(TEXT("Post-processing and anti-aliasing   <  %s  >"), L(Settings.GfxPost)),
+			TEXT("Back")};
+	}
 	case ESHMenu::Nap:
 		return {FString::Printf(TEXT("<   %d minutes   >"), NapMinutes), TEXT("Sleep"), TEXT("Not now")};
 	case ESHMenu::Crash:
@@ -1099,6 +1165,98 @@ void ASHGameMode::MenuAdjust(int32 Delta)
 		default: break;
 		}
 	}
+	else if (Menu == ESHMenu::Graphics)
+	{
+		FSHSettings& S = Settings;
+		auto Level = [Delta](int32& V) { V = FMath::Clamp(V + Delta, 0, 3); };
+		switch (MenuIndex)
+		{
+		case 0:
+			S.GfxPreset = (S.GfxPreset >= 4 ? 2 : FMath::Clamp(S.GfxPreset + Delta, 0, 3));
+			S.GfxShadows = S.GfxTrees = S.GfxEffects = S.GfxPost = S.GfxPreset;
+			break;
+		case 1: S.GfxResolution = (S.GfxResolution + Delta + 5) % 5; break;
+		case 2: S.GfxFrameCap = (S.GfxFrameCap + Delta + 4) % 4; break;
+		case 3: S.bVSync = !S.bVSync; break;
+		case 4: Level(S.GfxShadows); break;
+		case 5: Level(S.GfxTrees); break;
+		case 6: Level(S.GfxEffects); break;
+		case 7: Level(S.GfxPost); break;
+		default: return;
+		}
+		if (MenuIndex >= 4)
+		{
+			const bool bSame = S.GfxShadows == S.GfxTrees && S.GfxTrees == S.GfxEffects && S.GfxEffects == S.GfxPost;
+			S.GfxPreset = bSame ? S.GfxShadows : 4;
+		}
+		ApplyGraphics();
+	}
+}
+
+void ASHGameMode::ApplyGraphics() const
+{
+	const FSHSettings& S = Settings;
+	const int32 Sh = FMath::Clamp(S.GfxShadows, 0, 3), Tr = FMath::Clamp(S.GfxTrees, 0, 3), Fx = FMath::Clamp(S.GfxEffects, 0, 3), Pp = FMath::Clamp(S.GfxPost, 0, 3);
+	// The engine's quality levels: Low here is the engine's Medium (its Low turns the sun's shadows and the
+	// clouds off), High and Ultra its Epic. Ultra adds the finer settings below.
+	auto Engine = [](int32 L) { return FMath::Clamp(L + 1, 1, 3); };
+	Scalability::FQualityLevels Q = Scalability::GetQualityLevels();
+	const Scalability::FQualityLevels Was = Q;
+	Q.ShadowQuality = Engine(Sh);
+	Q.FoliageQuality = Q.ViewDistanceQuality = Engine(Tr);
+	Q.EffectsQuality = Q.ReflectionQuality = Q.ShadingQuality = Q.GlobalIlluminationQuality = Engine(Fx);
+	Q.PostProcessQuality = Q.AntiAliasingQuality = Engine(Pp);
+	Q.TextureQuality = 3;
+	if (!(Q == Was)) Scalability::SetQualityLevels(Q);
+	auto Set = [](const TCHAR* Name, float V)
+	{
+		if (IConsoleVariable* C = IConsoleManager::Get().FindConsoleVariable(Name)) C->Set(V, ECVF_SetByCode);
+	};
+	// The sun's virtual shadow map: coarser pages cost less (1.5 was tuned for 60 fps in the forest).
+	static const float VsmBias[] = {2.5f, 2.f, 1.5f, 0.5f};
+	Set(TEXT("r.Shadow.Virtual.ResolutionLodBiasDirectional"), VsmBias[Sh]);
+	// How far out the sun's shadows reach: the clipmap's last level covers 2^n cm (18: 2.6 km, 19: 5.2 km;
+	// the engine's 22 is 42 km). Past it the mountains still shade their own far sides, but cast nothing.
+	static const float LastLevel[] = {18.f, 19.f, 19.f, 22.f};
+	Set(TEXT("r.Shadow.Virtual.Clipmap.LastLevel"), LastLevel[Sh]);
+	// Trees: Nanite's triangle size (rasterizing the forest is the biggest cost of a frame), the share of the
+	// trees planted and how far they draw. The last two take effect as new road is built.
+	static const float Edge[] = {4.f, 3.f, 2.f, 1.f};
+	Set(TEXT("r.Nanite.MaxPixelsPerEdge"), Edge[Tr]);
+	static const float Density[] = {0.45f, 0.7f, 1.f, 1.f};
+	static const float CullM[] = {1200.f, 2200.f, 0.f, 0.f};
+	ASHZenRoad::GTreeDensity = Density[Tr];
+	ASHZenRoad::GTreeCullCm = CullM[Tr] * 100.f;
+	// Volumetric fog (the night's fog banks and the headlight shafts in them): its grid.
+	static const float FogCell[] = {16.f, 16.f, 12.f, 8.f}, FogSlices[] = {64.f, 64.f, 96.f, 128.f};
+	Set(TEXT("r.VolumetricFog.GridPixelSize"), FogCell[Fx]);
+	Set(TEXT("r.VolumetricFog.GridSizeZ"), FogSlices[Fx]);
+	// Frame rate and resolution. The route tests measure the frame rate, so they run without a limit.
+	const bool bMeasuring = FParse::Param(FCommandLine::Get(), TEXT("shroutetest")) || FParse::Param(FCommandLine::Get(), TEXT("shperf"))
+		|| FParse::Param(FCommandLine::Get(), TEXT("shautotest"));
+	static const float Fps[] = {30.f, 60.f, 120.f, 0.f};
+	const float Cap = bMeasuring ? 0.f : Fps[FMath::Clamp(S.GfxFrameCap, 0, 3)];
+	Set(TEXT("t.MaxFPS"), Cap);
+	Set(TEXT("r.VSync"), (S.bVSync && !bMeasuring) ? 1.f : 0.f);
+	Set(TEXT("r.DynamicRes.FrameTimeBudget"), 1000.f / (Cap > 0.f ? Cap : 60.f));
+	static const float Pct[] = {100.f, 100.f, 85.f, 70.f, 50.f};
+	const int32 R = FMath::Clamp(S.GfxResolution, 0, 4);
+	Set(TEXT("r.DynamicRes.OperationMode"), R == 0 ? 2.f : 0.f);
+	Set(TEXT("r.DynamicRes.MinScreenPercentage"), Tr == 0 ? 50.f : 55.f);
+	Set(TEXT("r.ScreenPercentage"), Pct[R]);
+	UE_LOG(LogTemp, Log, TEXT("SmallHours graphics: shadows %d, trees %d, effects %d, post %d, resolution %s, limit %s, vsync %s"),
+		Sh, Tr, Fx, Pp, R == 0 ? TEXT("auto") : *FString::Printf(TEXT("%.0f%%"), Pct[R]), Cap > 0.f ? *FString::Printf(TEXT("%.0f"), Cap) : TEXT("none"), S.bVSync ? TEXT("on") : TEXT("off"));
+}
+
+FString ASHGameMode::GetPerfLine() const
+{
+	FDynamicResolutionStateInfos Infos;
+	GEngine->GetDynamicResolutionCurrentStateInfos(Infos);
+	const float Res = Infos.Status == EDynamicResolutionStatus::Enabled ? Infos.ResolutionFractionApproximations[GDynamicPrimaryResolutionFraction] * 100.f
+		: (IConsoleManager::Get().FindConsoleVariable(TEXT("r.ScreenPercentage")) ? IConsoleManager::Get().FindConsoleVariable(TEXT("r.ScreenPercentage"))->GetFloat() : 100.f);
+	extern ENGINE_API float GAverageFPS;
+	return FString::Printf(TEXT("%.0f fps   ·   rendering at %.0f%% of %d x %d"), GAverageFPS, Res,
+		GEngine->GameViewport ? int32(GEngine->GameViewport->Viewport->GetSizeXY().X) : 0, GEngine->GameViewport ? int32(GEngine->GameViewport->Viewport->GetSizeXY().Y) : 0);
 }
 
 void ASHGameMode::MenuConfirm()
@@ -1134,7 +1292,12 @@ void ASHGameMode::MenuConfirm()
 		else Quit();
 		break;
 	case ESHMenu::Settings:
-		if (MenuIndex == 15) { SaveSettings(); Menu = ESHMenu::Pause; MenuIndex = 3; }
+		if (MenuIndex == 15) { Menu = ESHMenu::Graphics; MenuIndex = 0; }
+		else if (MenuIndex == 16) { SaveSettings(); Menu = ESHMenu::Pause; MenuIndex = 3; }
+		else MenuAdjust(1);
+		break;
+	case ESHMenu::Graphics:
+		if (MenuIndex == 8) { SaveSettings(); Menu = ESHMenu::Settings; MenuIndex = 15; }
 		else MenuAdjust(1);
 		break;
 	case ESHMenu::Nap:
@@ -1289,9 +1452,14 @@ void ASHGameMode::UpdateWeather(float Dt)
 {
 	if (bStory)
 	{
-		// Story chapters are fine days.
-		Rain = FogAmount = RoadWetness = 0.f;
-		SHAssets::SetRoadWetness(0.f);
+		// Story chapters are fine days; but where meltwater pours off a cliff onto the road (the Weeping Wall),
+		// the windscreen gets it and the road is wet for a while after.
+		const ASHRouteRoad* Route = GetRoute();
+		const float Spray = (Route && Car) ? Route->SprayAt(Car->GetRoadInfo().Distance) : 0.f;
+		FogAmount = 0.f;
+		Rain = FMath::Max(0.55f * Spray, Rain - Dt * 0.05f);   // tails off, so the wipers clear the last of it
+		RoadWetness = FMath::Max(Spray > 0.f ? 0.5f * Spray : 0.f, RoadWetness - Dt * 0.02f);
+		SHAssets::SetRoadWetness(RoadWetness);
 		return;
 	}
 	const float FogWant = FogTarget();
@@ -1336,6 +1504,14 @@ void ASHGameMode::SaveSettings() const
 	F(TEXT("Weather"), float(Settings.Weather));
 	F(TEXT("Ghost"), Settings.bGhost ? 1.f : 0.f);
 	F(TEXT("Traffic"), Settings.bTraffic ? 1.f : 0.f);
+	F(TEXT("GfxPreset"), float(Settings.GfxPreset));
+	F(TEXT("GfxResolution"), float(Settings.GfxResolution));
+	F(TEXT("GfxFrameCap"), float(Settings.GfxFrameCap));
+	F(TEXT("VSync"), Settings.bVSync ? 1.f : 0.f);
+	F(TEXT("GfxShadows"), float(Settings.GfxShadows));
+	F(TEXT("GfxTrees"), float(Settings.GfxTrees));
+	F(TEXT("GfxEffects"), float(Settings.GfxEffects));
+	F(TEXT("GfxPost"), float(Settings.GfxPost));
 	if (bStory)
 	{
 		if (SavedExposure > -50.f) F(TEXT("Exposure"), SavedExposure);
@@ -1376,6 +1552,14 @@ void ASHGameMode::LoadSettings()
 		else if (Key == TEXT("DayExposureOffset")) SavedDayOffset = FMath::Clamp(V, -3.f, 3.f);
 		else if (Key.StartsWith(TEXT("StoryBest_"))) StoryBest.Add(Key.RightChop(10), V);
 		else if (Key == TEXT("Traffic")) Settings.bTraffic = V > 0.5f;
+		else if (Key == TEXT("GfxPreset")) Settings.GfxPreset = FMath::Clamp(FMath::RoundToInt(V), 0, 4);
+		else if (Key == TEXT("GfxResolution")) Settings.GfxResolution = FMath::Clamp(FMath::RoundToInt(V), 0, 4);
+		else if (Key == TEXT("GfxFrameCap")) Settings.GfxFrameCap = FMath::Clamp(FMath::RoundToInt(V), 0, 3);
+		else if (Key == TEXT("VSync")) Settings.bVSync = V > 0.5f;
+		else if (Key == TEXT("GfxShadows")) Settings.GfxShadows = FMath::Clamp(FMath::RoundToInt(V), 0, 3);
+		else if (Key == TEXT("GfxTrees")) Settings.GfxTrees = FMath::Clamp(FMath::RoundToInt(V), 0, 3);
+		else if (Key == TEXT("GfxEffects")) Settings.GfxEffects = FMath::Clamp(FMath::RoundToInt(V), 0, 3);
+		else if (Key == TEXT("GfxPost")) Settings.GfxPost = FMath::Clamp(FMath::RoundToInt(V), 0, 3);
 		else if (Key == TEXT("Exposure")) SavedExposure = V;
 	}
 	UE_LOG(LogTemp, Log, TEXT("SmallHours: settings loaded from %s"), *SettingsPath());

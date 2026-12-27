@@ -360,7 +360,62 @@ def build_water():
     log("water material built")
 
 
-for fn in (build_terrain, build_stone, build_water):
+def build_falls():
+    # Falling and cascading water (Stigfossen, Haystack Creek, the Weeping Wall): ribbons laid over the rock,
+    # U along the stream (downhill), V across. White water streaks pour down them; the edges and the vertex
+    # alpha (how hard the stream drops) thin it out to wet rock.
+    mat = new_material("M_SH_Falls")
+    mat.set_editor_property("blend_mode", unreal.BlendMode.BLEND_MASKED)
+    mat.set_editor_property("two_sided", True)
+    mat.set_editor_property("opacity_mask_clip_value", 0.4)
+    g = Graph(mat)
+    noise_tex = unreal.load_asset(NOISE_TEX)
+    vc = expr(mat, unreal.MaterialExpressionVertexColor, -1700, 900)
+    uv = expr(mat, unreal.MaterialExpressionTextureCoordinate, -1900, 0)
+
+    def streak(su, sv, speed, y):
+        s = expr(mat, unreal.MaterialExpressionMultiply, -1650, y)
+        link(uv, s, "A")
+        k = expr(mat, unreal.MaterialExpressionConstant2Vector, -1800, y + 80, r=su, g=sv)
+        link(k, s, "B")
+        pan = expr(mat, unreal.MaterialExpressionPanner, -1500, y, speed_x=speed, speed_y=0.0)
+        link(s, pan, "Coordinate")
+        t = expr(mat, unreal.MaterialExpressionTextureSample, -1300, y, texture=noise_tex)
+        link(pan, t, "UVs")
+        return g.zscore(t, 0.255, 0.212, pin="R")
+
+    za = streak(0.5, 3.0, 0.9, 0)
+    zb = streak(1.2, 7.0, 1.6, 300)
+    z = g.add(za, zb)                                   # mean 0, sd ~1.4
+    v = g.mask(uv, g=True)
+    c = g.add(g.mul(v, k=2.0), k=-1.0)
+    edge = g.add(g.mul(g.mul(c, c), k=-1.0), k=1.0)     # 1 in the middle, 0 at the edges
+    strength = g.mul(edge)
+    link(vc, strength, "B", "A")   # the vertex colour's alpha: how hard the stream drops
+    opacity = g.sat(g.add(g.add(g.mul(z, k=0.22), g.mul(strength, k=0.9)), k=0.05))
+    MEL.connect_material_property(opacity, "", MP.MP_OPACITY_MASK)
+    foam = g.sat(g.add(g.mul(z, k=0.25), k=0.6))
+    col = g.node(unreal.MaterialExpressionLinearInterpolate)
+    dark = g.node(unreal.MaterialExpressionConstant3Vector, constant=unreal.LinearColor(0.10, 0.12, 0.12, 1.0))
+    white = g.node(unreal.MaterialExpressionConstant3Vector, constant=unreal.LinearColor(0.80, 0.84, 0.86, 1.0))
+    link(dark, col, "A")
+    link(white, col, "B")
+    link(foam, col, "Alpha")
+    MEL.connect_material_property(col, "", MP.MP_BASE_COLOR)
+    rough = g.node(unreal.MaterialExpressionConstant, r=0.3)
+    MEL.connect_material_property(rough, "", MP.MP_ROUGHNESS)
+    MEL.recompile_material(mat)
+    unreal.EditorAssetLibrary.save_loaded_asset(mat)
+    log("falls material built")
+
+
+import sys
+ONLY = [a.strip('"\'') for a in sys.argv[1:] + unreal.SystemLibrary.get_command_line().split() if a.strip('"\'').lower().startswith("-shonly=")]
+_all = (build_terrain, build_stone, build_water, build_falls)
+if ONLY:
+    names = ONLY[0].split("=", 1)[1].split(",")
+    _all = tuple(f for f in _all if f.__name__.replace("build_", "") in names)
+for fn in _all:
     try:
         fn()
     except Exception as e:  # noqa: BLE001

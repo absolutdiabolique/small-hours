@@ -70,6 +70,9 @@ private:
 	float CaptureDelay = 0.3f;
 	bool bDayMode = false;
 	float DayExposureEV = 2.3f;
+	// Twilight: the sky's brightness (the atmosphere's own is far too dim for the eye's adaptation to reach),
+	// the sky light, the haze's colour, and the exposure. Tuned by screenshots at Trollstigen.
+	float TwilightSkyBoost = 1.f, TwilightSkyLight = 1.f, TwilightFog = 0.05f, TwilightEV = 4.6f;
 	int32 DayCaptures = 0;
 	void UpdateDay(float DeltaSeconds);
 };
