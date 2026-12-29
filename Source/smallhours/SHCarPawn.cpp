@@ -272,7 +272,8 @@ void ASHCarPawn::BuildCockpit()
 	UMaterialInterface* RedBacklight = SHAssets::Emissive(this, FLinearColor(1.0f, 0.08f, 0.03f) * 1.6f);
 	UMaterialInterface* NeedleMat = SHAssets::Emissive(this, FLinearColor(1.0f, 0.2f, 0.04f) * 3.f);
 
-	FSHMeshKit KVinyl, KPlastic, KCloth, KSeat, KChrome, KGlass;
+	UMaterialInterface* Carpet = SHAssets::Interior(this, FLinearColor(0.02f, 0.019f, 0.018f), 0.97f, 0.f, 0.2f, 0.3f);
+	FSHMeshKit KVinyl, KPlastic, KCloth, KSeat, KChrome, KGlass, KCarpet;
 	const float DriverY = ::DriverY();
 	const float Side = ASHRoad::DriveSide;   // +1 left-hand drive
 	auto Finish = [&](FSHMeshKit& K, USceneComponent* Parent, UMaterialInterface* M, bool bShadow = true)
@@ -322,38 +323,65 @@ void ASHCarPawn::BuildCockpit()
 	}
 	RadioText = Label(Chassis, FVector(49.7f, -2.f, 75.1f), 1.25f, FColor(255, 150, 60), FString());
 
-	// --- console between the seats: gear selector and handbrake
-	KPlastic.RoundedBox(FVector(-5.f, 0.f, 56.f), FVector(40.f, 11.f, 8.f), 3.f);
+	// --- floor: carpet over the pan, the transmission tunnel and the toe board under the dashboard; sill plates
+	KCarpet.RoundedBox(FVector(-35.f, 0.f, 28.f), FVector(135.f, 84.f, 3.f), 2.f);
+	KCarpet.RoundedBox(FVector(10.f, 0.f, 38.f), FVector(88.f, 15.f, 11.f), 8.f);
+	KCarpet.Extrude({{66.f, 30.f}, {100.f, 30.f}, {100.f, 66.f}, {92.f, 66.f}}, -83.f, 83.f);
+	for (float S : {-1.f, 1.f}) KPlastic.RoundedBox(FVector(-40.f, S * 83.f, 34.f), FVector(130.f, 5.f, 5.f), 2.f);
+	// Pedals (an automatic: brake and accelerator), the accelerator to the right of the brake whichever side the wheel is.
+	KPlastic.Beam(FVector(84.f, DriverY - 2.f, 66.f), FVector(73.f, DriverY - 2.f, 49.f), 0.9f, 0.7f, 0.5f);
+	KPlastic.RoundedBox(FVector(72.f, DriverY - 2.f, 46.f), FVector(1.2f, 5.5f, 3.6f), 1.f, FRotator(-20.f, 0.f, 0.f));
+	KPlastic.Beam(FVector(84.f, DriverY + 14.f, 60.f), FVector(78.f, DriverY + 14.f, 42.f), 0.6f, 0.5f, 0.4f);
+	KPlastic.RoundedBox(FVector(78.f, DriverY + 14.f, 38.f), FVector(1.f, 3.6f, 7.f), 0.8f, FRotator(-28.f, 0.f, 0.f));
+
+	// --- console between the seats, from the centre stack back: gear selector and handbrake
+	KPlastic.RoundedBox(FVector(3.f, 0.f, 56.f), FVector(48.f, 11.f, 8.f), 3.f);
 	KPlastic.Beam(FVector(6.f, 0.f, 63.f), FVector(4.f, 0.f, 72.f), 0.8f, 0.8f, 0.7f, FVector(1, 0, 0));
 	KPlastic.RoundedBox(FVector(4.f, 0.f, 74.f), FVector(2.4f, 3.8f, 2.2f), 1.8f);
 	KPlastic.Beam(FVector(-28.f, 0.f, 64.f), FVector(-10.f, 0.f, 70.f), 1.6f, 1.6f, 1.4f);
 
-	// --- glasshouse trim: A-pillars, header rail, headlining, sun visors, B-pillars
+	// --- glasshouse trim. The A-pillars lie along the windscreen's edges (the glass USHRain wets), from inside the
+	// dashboard to the header rail, and reach out to the door glass; the roof's side rails run back over the doors to
+	// the B-pillars and the rear quarters. Headlining, sun visors on their rods, B- and C-pillars, parcel shelf.
+	const FVector GlassFoot(96.f, 0.f, 88.f), GlassUp = FVector(-60.f, 0.f, 52.f).GetSafeNormal(), GlassOut = FVector(52.f, 0.f, 60.f).GetSafeNormal();
+	auto OnGlass = [&GlassFoot, &GlassUp, &GlassOut](float Y, float Along, float Out) { return GlassFoot + FVector(0.f, Y, 0.f) + GlassUp * Along + GlassOut * Out; };
 	for (float S : {-1.f, 1.f})
 	{
-		KPlastic.Beam(FVector(92.f, S * 74.f, 94.f), FVector(33.f, S * 69.f, 141.f), 4.6f, 3.0f, 2.6f, FVector(0.f, -S, 0.4f));
-		KCloth.RoundedBox(FVector(27.f, S * 38.f, 138.f), FVector(8.f, 17.5f, 1.3f), 1.1f, FRotator(-6.f, 0, 0));
-		KPlastic.Beam(FVector(28.f, S * 57.f, 139.5f), FVector(28.f, S * 66.f, 140.5f), 0.5f, 0.5f, 0.45f);
-		KCloth.RoundedBox(FVector(-78.f, S * 81.f, 120.f), FVector(5.f, 4.f, 24.f), 3.f);
+		KPlastic.Beam(OnGlass(S * 78.5f, -6.f, -3.2f), OnGlass(S * 75.f, 80.f, -3.2f), 7.f, 2.6f, 2.4f, GlassOut);
+		KCloth.Beam(FVector(36.f, S * 75.f, 140.5f), FVector(-79.f, S * 79.f, 141.f), 3.5f, 3.2f, 2.8f);
+		KCloth.Beam(FVector(-79.f, S * 79.f, 141.f), FVector(-160.f, S * 77.f, 139.5f), 3.5f, 3.2f, 2.8f);
+		KCloth.RoundedBox(FVector(27.f, S * 38.f, 140.9f), FVector(8.f, 17.5f, 1.3f), 1.1f, FRotator(-6.f, 0, 0));
+		KPlastic.Beam(FVector(28.5f, S * 56.f, 141.8f), FVector(28.5f, S * 70.f, 142.3f), 0.5f, 0.5f, 0.45f);
+		KCloth.RoundedBox(FVector(-79.f, S * 82.5f, 92.f), FVector(5.f, 3.5f, 50.f), 3.f);
+		KCloth.Beam(FVector(-168.f, S * 82.f, 99.f), FVector(-128.f, S * 77.f, 140.f), 9.f, 2.5f, 2.2f, FVector(0.f, S, 0.f));
 	}
-	KCloth.RoundedBox(FVector(35.f, 0.f, 140.8f), FVector(5.f, 72.f, 3.f), 2.5f);
-	KCloth.RoundedBox(FVector(-45.f, 0.f, 145.f), FVector(82.f, 76.f, 2.5f), 2.f);
+	KCloth.RoundedBox(FVector(35.f, 0.f, 140.8f), FVector(5.f, 74.f, 3.f), 2.5f);
+	KCloth.RoundedBox(FVector(-63.f, 0.f, 145.f), FVector(100.f, 80.f, 2.5f), 2.f);
+	KPlastic.RoundedBox(FVector(-172.f, 0.f, 99.f), FVector(10.f, 80.f, 1.2f), 1.f);
 	// Rear-view mirror on a stalk from the header rail, angled towards the driver.
 	KPlastic.Beam(FVector(35.f, 0.f, 140.f), FVector(31.5f, 0.f, 133.f), 0.7f, 0.7f, 0.6f);
 	KPlastic.RoundedBox(FVector(31.f, 0.f, 130.6f), FVector(2.2f, 12.f, 3.6f), 1.8f, FRotator(0.f, -9.f * Side, 0.f));   // turned to the driver
 	KGlass.RoundedBox(FVector(28.75f, -0.3f * Side, 130.6f), FVector(0.15f, 11.f, 2.9f), 0.12f, FRotator(0.f, -9.f * Side, 0.f), 1);
 
-	// --- doors: card, armrest, sill capping, pull handle, window winder; door mirrors outside
+	// --- doors, front and rear: card, map pocket, armrest, belt capping, pull handle, window winder. The front door runs
+	// forward under the A-pillar, where a black sail fills the corner of the window and carries the door mirror.
 	for (float S : {-1.f, 1.f})
 	{
-		KVinyl.RoundedBox(FVector(-20.f, S * 87.f, 76.f), FVector(76.f, 2.5f, 22.f), 2.f);
-		KPlastic.RoundedBox(FVector(-20.f, S * 85.f, 99.f), FVector(78.f, 4.5f, 1.8f), 1.6f);
+		for (const FVector2D& Door : {FVector2D(-80.f, 84.f), FVector2D(-172.f, -82.f)})   // front, rear: X from .. to
+		{
+			const float X = (Door.X + Door.Y) * 0.5f, HalfX = (Door.Y - Door.X) * 0.5f;
+			KVinyl.RoundedBox(FVector(X, S * 87.f, 76.f), FVector(HalfX, 2.5f, 22.f), 2.f);
+			KVinyl.RoundedBox(FVector(X, S * 86.f, 46.f), FVector(HalfX, 3.5f, 8.f), 2.f);
+			KPlastic.RoundedBox(FVector(X, S * 85.f, 99.f), FVector(HalfX, 4.5f, 1.8f), 1.6f);
+		}
 		KVinyl.RoundedBox(FVector(-30.f, S * 82.f, 84.f), FVector(19.f, 3.5f, 2.4f), 2.f);
+		KVinyl.RoundedBox(FVector(-128.f, S * 82.f, 84.f), FVector(15.f, 3.5f, 2.4f), 2.f);
 		KChrome.RoundedBox(FVector(8.f, S * 84.f, 89.f), FVector(4.f, 0.6f, 1.2f), 0.5f);
 		KPlastic.Cylinder(FVector(-25.f, S * 84.f, 72.f), FRotator(0.f, 90.f, 0.f), 2.f, 1.f, 16);
 		KPlastic.Beam(FVector(-25.f, S * 83.3f, 72.f), FVector(-19.f, S * 83.3f, 68.f), 0.5f, 0.4f, 0.35f, FVector(0, S, 0));
-		// Door mirror: arm, housing, glass facing back.
-		KPlastic.Beam(FVector(70.f, S * 88.f, 99.f), FVector(65.f, S * 95.f, 103.f), 1.2f, 1.2f, 1.f);
+		KPlastic.Extrude({{63.f, 99.5f}, {82.f, 99.5f}, {63.f, 114.f}}, S > 0.f ? 83.5f : -86.5f, S > 0.f ? 86.5f : -83.5f);
+		// Door mirror: arm from the sail, housing, glass facing back.
+		KPlastic.Beam(FVector(70.f, S * 86.f, 102.f), FVector(65.f, S * 95.f, 103.5f), 1.2f, 1.2f, 1.f);
 		KPlastic.RoundedBox(FVector(64.f, S * 100.f, 104.f), FVector(5.5f, 9.f, 6.5f), 3.f, FRotator(0.f, S * -8.f, 0.f));
 		KGlass.RoundedBox(FVector(58.6f, S * 100.3f, 104.f), FVector(0.2f, 7.8f, 5.4f), 0.5f, FRotator(0.f, S * -8.f, 0.f), 2);
 	}
@@ -362,6 +390,13 @@ void ASHCarPawn::BuildCockpit()
 	KSeat.RoundedBox(FVector(-42.f, -DriverY, 52.f), FVector(25.f, 24.f, 6.f), 5.f, FRotator(4.f, 0, 0));      // the passenger seat
 	KSeat.RoundedBox(FVector(-73.f, -DriverY, 86.f), FVector(6.5f, 24.f, 30.f), 5.f, FRotator(14.f, 0, 0));
 	KSeat.RoundedBox(FVector(-81.f, -DriverY, 124.f), FVector(5.f, 13.f, 8.f), 4.f, FRotator(14.f, 0, 0));
+	KPlastic.Beam(FVector(-80.f, -DriverY, 114.f), FVector(-78.f, -DriverY, 119.f), 6.f, 0.6f, 0.5f);   // the head restraint's stems
+	KPlastic.RoundedBox(FVector(-44.f, -DriverY, 39.f), FVector(20.f, 18.f, 8.f), 3.f);                // its base, on runners
+	for (float RY : {-15.f, 15.f}) KChrome.RoundedBox(FVector(-44.f, -DriverY + RY, 32.f), FVector(26.f, 1.2f, 1.2f), 0.5f);
+	// --- rear bench: cushion on its base, backrest against the parcel shelf
+	KSeat.RoundedBox(FVector(-122.f, 0.f, 53.f), FVector(22.f, 74.f, 7.f), 5.f, FRotator(4.f, 0, 0));
+	KSeat.RoundedBox(FVector(-152.f, 0.f, 80.f), FVector(7.f, 74.f, 22.f), 5.f, FRotator(16.f, 0, 0));
+	KCarpet.RoundedBox(FVector(-120.f, 0.f, 39.f), FVector(20.f, 76.f, 9.f), 3.f);
 
 	// --- the wipers move: USHRain builds them
 	Rain->Build(Chassis, Plastic, EyePos);
@@ -372,6 +407,7 @@ void ASHCarPawn::BuildCockpit()
 	Finish(KSeat, Chassis, SeatCloth);
 	Finish(KChrome, Chassis, Chrome);
 	Finish(KGlass, Chassis, MirrorGlass);
+	Finish(KCarpet, Chassis, Carpet);
 
 	// --- steering wheel: dished three-spoke with a padded boss; the rim is leather
 	{
@@ -468,7 +504,9 @@ void ASHCarPawn::BuildCockpit()
 
 void ASHCarPawn::BuildExterior()
 {
-	// Seen only from the crash camera: an old three-box saloon.
+	// Seen from the crash camera: an old three-box saloon. The body is one lofted shell whose top runs just under the
+	// bonnet (BuildCar), so the bonnet lies on it; the glasshouse leans in from the body's shoulders to the roof, with
+	// the cockpit's window lines; black liners behind the tyres read as the wheel arches.
 	UMaterialInterface* Paint = SHAssets::Interior(this, FLinearColor(0.035f, 0.05f, 0.085f), 0.28f, 0.f, 0.5f, 0.02f);
 	UMaterialInterface* Black = SHAssets::Interior(this, FLinearColor(0.01f, 0.01f, 0.011f), 0.6f);
 	UMaterialInterface* Glass = SHAssets::Interior(this, FLinearColor(0.01f, 0.012f, 0.015f), 0.05f, 0.f, 1.f, 0.f);
@@ -476,31 +514,87 @@ void ASHCarPawn::BuildExterior()
 	UMaterialInterface* Chrome = SHAssets::Interior(this, FLinearColor(0.6f, 0.6f, 0.62f), 0.2f, 1.f);
 
 	FSHMeshKit KPaint, KBlack, KGlass, KRubber, KChrome;
-	KPaint.RoundedBox(FVector(0.f, 0.f, 60.f), FVector(225.f, 88.f, 30.f), 12.f);
-	// Glasshouse: windscreen, roof, rear window, as a side profile across the car; roof panel and pillars over it.
-	const TArray<FVector2D> House = {{96.f, 88.f}, {36.f, 140.f}, {-120.f, 140.f}, {-176.f, 90.f}};
-	KGlass.Extrude(House, -73.f, 73.f);
-	KPaint.RoundedBox(FVector(-42.f, 0.f, 141.5f), FVector(80.f, 74.f, 2.5f), 2.f);
+	// --- the body: a rounded section (across, up) swept nose to tail; its height, width and sill follow the table.
+	TArray<FVector2D> Section;
+	auto Corner = [&Section](float CY, float CZ, float RY, float RZ, float A0)
+	{
+		for (int32 K = 0; K <= 4; ++K)
+		{
+			const float A = FMath::DegreesToRadians(A0 + 90.f * K / 4.f);
+			Section.Add(FVector2D(CY + RY * FMath::Cos(A), CZ + RZ * FMath::Sin(A)));
+		}
+	};
+	Corner(0.92f, 0.12f, 0.08f, 0.12f, -90.f);    // bottom right, then round anticlockwise (Y across, 0..1 up)
+	Corner(0.95f, 0.92f, 0.05f, 0.08f, 0.f);      // top right
+	Corner(-0.95f, 0.92f, 0.05f, 0.08f, 90.f);    // top left
+	Corner(-0.92f, 0.12f, 0.08f, 0.12f, 180.f);   // bottom left
+	struct FStation { float X, Bottom, Top, Half; };
+	static const FStation Stations[] = {
+		{228.f, 34.f, 78.5f, 82.f}, {222.f, 29.f, 80.f, 86.f}, {190.f, 28.f, 83.8f, 88.f}, {140.f, 28.f, 86.2f, 88.f}, {96.f, 28.f, 87.6f, 88.f},
+		{88.f, 28.f, 89.f, 88.f}, {-176.f, 28.f, 89.f, 88.f}, {-182.f, 28.f, 91.5f, 88.f}, {-220.f, 28.f, 91.5f, 87.f}, {-226.f, 31.f, 89.5f, 85.f},
+		{-229.f, 35.f, 86.f, 82.f}};
+	constexpr int32 NS = UE_ARRAY_COUNT(Stations);
+	auto At = [](float X) -> FStation
+	{
+		for (int32 I = 0; I + 1 < NS; ++I)
+		{
+			const FStation& A = Stations[I];
+			const FStation& B = Stations[I + 1];
+			if (X <= A.X && X >= B.X)
+			{
+				const float T = (A.X - X) / FMath::Max(1e-3f, A.X - B.X);
+				return {X, FMath::Lerp(A.Bottom, B.Bottom, T), FMath::Lerp(A.Top, B.Top, T), FMath::Lerp(A.Half, B.Half, T)};
+			}
+		}
+		return Stations[X > 0.f ? 0 : NS - 1];
+	};
+	KPaint.Loft(Section, 92, [&At](float T)
+	{
+		const FStation St = At(FMath::Lerp(228.f, -229.f, T));
+		return FTransform(FRotator(0.f, 90.f, 0.f).Quaternion(), FVector(St.X, 0.f, St.Bottom), FVector(St.Half, 1.f, St.Top - St.Bottom));
+	});
+
+	// --- glasshouse: windscreen, side glass and rear window, leaning in from the shoulders (84) to the roof (76)
+	const float Belt = 89.f, RoofZ = 140.5f;
+	const FVector WsFoot(96.f, 84.f, Belt), WsTop(36.f, 76.f, RoofZ), RwTop(-120.f, 76.f, RoofZ), RwFoot(-176.f, 84.f, Belt);
+	auto M = [](const FVector& P) { return FVector(P.X, -P.Y, P.Z); };   // the other side
+	KGlass.Panel(M(WsFoot), WsFoot, WsTop, M(WsTop), 0.6f);
+	KGlass.Panel(RwFoot, M(RwFoot), M(RwTop), RwTop, 0.6f);
+	KGlass.Panel(WsFoot, RwFoot, RwTop, WsTop, 0.6f);
+	KGlass.Panel(M(RwFoot), M(WsFoot), M(WsTop), M(RwTop), 0.6f);
+	KPaint.RoundedBox(FVector(-42.f, 0.f, RoofZ + 1.2f), FVector(79.f, 77.5f, 1.8f), 1.5f);
 	for (float S : {-1.f, 1.f})
 	{
-		KPaint.Beam(FVector(95.f, S * 74.f, 89.f), FVector(36.f, S * 72.f, 141.f), 4.f, 3.f, 2.5f, FVector(0, S, 0));
-		KPaint.Beam(FVector(-176.f, S * 74.f, 90.f), FVector(-118.f, S * 72.f, 141.f), 9.f, 3.f, 2.5f, FVector(0, S, 0));
-		KPaint.RoundedBox(FVector(-40.f, S * 74.f, 118.f), FVector(4.f, 2.f, 22.f), 1.5f);
-		KBlack.RoundedBox(FVector(30.f, S * 89.5f, 60.f), FVector(150.f, 1.2f, 2.5f), 1.f);   // rubbing strip
+		const FVector Out(0.f, S, 0.f);
+		KPaint.Beam(FVector(96.5f, S * 84.6f, Belt + 0.5f), FVector(36.5f, S * 76.6f, RoofZ + 0.6f), 3.2f, 1.2f, 1.f, FVector(0.5f, S * 0.6f, 0.6f));  // A-pillar
+		KPaint.Beam(FVector(-40.f, S * 84.7f, Belt + 0.5f), FVector(-40.f, S * 76.7f, RoofZ + 0.6f), 3.6f, 0.9f, 0.8f, Out + FVector(0.f, 0.f, 0.15f));   // B
+		KPaint.Panel(FVector(-177.f, S * 84.4f, Belt + 0.3f), FVector(-146.f, S * 84.4f, Belt + 0.3f), FVector(-110.f, S * 76.9f, RoofZ + 0.3f),
+			FVector(-121.f, S * 76.9f, RoofZ + 0.3f), 1.f);   // C-pillar: the rear quarter, on the glass
+		KChrome.Beam(FVector(36.f, S * 77.2f, RoofZ + 0.8f), FVector(-121.f, S * 77.2f, RoofZ + 0.8f), 0.9f, 0.9f, 0.6f);   // drip rail
+		KBlack.RoundedBox(FVector(-40.f, S * 89.f, 61.f), FVector(150.f, 1.2f, 2.5f), 1.f);                                   // rubbing strip
+		for (float SeamX : {92.f, -40.f, -96.f}) KBlack.Beam(FVector(SeamX, S * 88.15f, 33.f), FVector(SeamX, S * 88.15f, Belt - 1.f), 0.2f, 0.2f, 0.1f);
+		for (float HandleX : {34.f, -88.f}) KChrome.RoundedBox(FVector(HandleX, S * 88.5f, 80.f), FVector(6.f, 0.7f, 1.1f), 0.6f);
+		// Door mirror on the sail.
+		KBlack.Beam(FVector(72.f, S * 86.f, Belt + 2.f), FVector(66.f, S * 95.f, Belt + 6.f), 1.2f, 1.2f, 1.f);
+		KPaint.RoundedBox(FVector(64.f, S * 100.f, Belt + 7.f), FVector(5.5f, 9.f, 6.5f), 3.f, FRotator(0.f, S * -8.f, 0.f));
+		KGlass.RoundedBox(FVector(58.6f, S * 100.3f, Belt + 7.f), FVector(0.2f, 7.8f, 5.4f), 0.5f, FRotator(0.f, S * -8.f, 0.f), 2);
 	}
-	KBlack.RoundedBox(FVector(229.f, 0.f, 40.f), FVector(8.f, 90.f, 9.f), 5.f);
-	KBlack.RoundedBox(FVector(-229.f, 0.f, 42.f), FVector(8.f, 90.f, 9.f), 5.f);
-	KBlack.RoundedBox(FVector(226.f, 0.f, 64.f), FVector(2.5f, 42.f, 7.f), 1.5f);
-	KChrome.RoundedBox(FVector(227.5f, 0.f, 71.f), FVector(1.2f, 42.f, 0.6f), 0.5f);
-	KChrome.RoundedBox(FVector(-232.f, 0.f, 58.f), FVector(1.f, 26.f, 6.f), 0.8f);   // number plate surround
+	// --- bumpers, grille, number plate
+	KChrome.RoundedBox(FVector(229.f, 0.f, 40.f), FVector(7.f, 89.f, 7.f), 4.f);
+	KChrome.RoundedBox(FVector(-229.f, 0.f, 42.f), FVector(7.f, 89.f, 7.f), 4.f);
+	KBlack.RoundedBox(FVector(226.f, 0.f, 63.f), FVector(2.5f, 42.f, 7.f), 1.5f);
+	KChrome.RoundedBox(FVector(227.f, 0.f, 70.5f), FVector(1.2f, 43.f, 0.6f), 0.5f);
+	KChrome.RoundedBox(FVector(-230.5f, 0.f, 60.f), FVector(1.f, 26.f, 6.f), 0.8f);
+	// --- wheels in their arches
 	for (int32 I = 0; I < 4; ++I)
 	{
 		const float X = I < 2 ? 135.f : -130.f;
-		const float Y = (I % 2 == 0) ? -78.f : 78.f;
-		KRubber.Torus(FVector(X, Y, 31.f), FRotator(0.f, 90.f, 0.f), 22.f, 9.f, 32, 10);
-		KChrome.Cylinder(FVector(X, Y * 1.04f, 31.f), FRotator(0.f, 90.f, 0.f), 15.f, 3.f, 24);
+		const float S = (I % 2 == 0) ? -1.f : 1.f;
+		KBlack.Cylinder(FVector(X, S * 88.35f, 31.f), FRotator(0.f, 90.f, 0.f), 34.f, 0.3f, 32);
+		KRubber.Torus(FVector(X, S * 80.f, 31.f), FRotator(0.f, 90.f, 0.f), 22.f, 9.f, 32, 10);
+		KChrome.Cylinder(FVector(X, S * 87.7f, 31.f), FRotator(0.f, 90.f, 0.f), 15.f, 3.f, 24);
 	}
-	auto Ext = [&](FSHMeshKit& K, UMaterialInterface* M) { if (UPrimitiveComponent* P = K.Make(this, Chassis, M)) ExteriorParts.Add(P); };
+	auto Ext = [&](FSHMeshKit& K, UMaterialInterface* Mat) { if (UPrimitiveComponent* P = K.Make(this, Chassis, Mat)) ExteriorParts.Add(P); };
 	Ext(KPaint, Paint);
 	Ext(KBlack, Black);
 	Ext(KGlass, Glass);
@@ -1402,6 +1496,7 @@ void ASHCarPawn::UpdateHead(float RealDt)
 		LookPitch - BodyPitch * 0.3f + JoltOffset.Z * 0.4f + Sway * FMath::Sin(VisionTime * 0.37f) + SymPitch,
 		LookYaw + JoltOffset.Y * 0.3f + Sway * FMath::Sin(VisionTime * 0.23f + 1.f),
 		-BodyRoll * 0.35f + JoltOffset.X * 0.2f + Symptoms->HeadRoll));
+	if (bTestCamera) HeadPivot->SetRelativeLocationAndRotation(TestCamLoc, TestCamRot);
 
 	// The steering wheel turns 15.5 times the front wheels, and shivers a little on rough ground.
 	const float Kick = bWasOnRumble ? FMath::FRandRange(-1.5f, 1.5f) : (RoadInfo.Surface == ESHSurface::Asphalt ? 0.f : FMath::FRandRange(-0.6f, 0.6f));

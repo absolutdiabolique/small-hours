@@ -421,11 +421,12 @@ void ASHHUD::DrawHUD()
 		break;
 	case ESHMenu::Graphics:
 		// See-through enough to judge the picture behind it.
-		DrawRect(FLinearColor(0, 0, 0, 0.5f), 0, H * 0.2f, W, H * 0.58f);
-		DrawCentered(GM->GetMenuTitle(), H * 0.25f, Big, 1.3f * S, Warm);
-		DrawCentered(GM->GetPerfLine(), H * 0.31f, Med, 0.95f * S, WarmDim);
-		DrawMenu(GM, H * 0.37f, WarmDim, Warm);
-		DrawCentered(TEXT("Changes take effect at once; tree density and distance as new road is built."), H * 0.74f, Med, 0.85f * S, WarmDim * FLinearColor(1, 1, 1, 0.7f));
+		DrawRect(FLinearColor(0, 0, 0, 0.5f), 0, H * 0.15f, W, H * 0.68f);
+		DrawCentered(GM->GetMenuTitle(), H * 0.19f, Big, 1.3f * S, Warm);
+		DrawCentered(GM->GetPerfLine(), H * 0.25f, Med, 0.95f * S, WarmDim);
+		DrawMenu(GM, H * 0.31f, WarmDim, Warm);
+		DrawCentered(GM->GetGraphicsNote(), H * 0.735f, Med, 0.85f * S, WarmDim * FLinearColor(1, 1, 1, 0.75f));
+		DrawCentered(TEXT("Automatic resolution holds the target frame rate. Changes take effect at once; trees as new road is built."), H * 0.77f, Med, 0.85f * S, WarmDim * FLinearColor(1, 1, 1, 0.6f));
 		break;
 	case ESHMenu::Nap:
 		DrawRect(FLinearColor(0, 0, 0, 0.45f), 0, H * 0.55f, W, H * 0.3f);
@@ -457,6 +458,12 @@ void ASHHUD::DrawHUD()
 	if (!Prompt.IsEmpty())
 	{
 		DrawCentered(Prompt, H * 0.90f, Med, 1.0f * S, WarmDim * FLinearColor(1, 1, 1, 0.85f));
+	}
+	if (GM->IsDetectingGraphics())
+	{
+		DrawRect(FLinearColor(0, 0, 0, 0.8f), 0, 0, W, H);
+		DrawCentered(GM->GetDetectText(), H * 0.47f, Med, 1.1f * S, Warm);
+		DrawCentered(TEXT("A few seconds"), H * 0.52f, Med, 0.9f * S, WarmDim * FLinearColor(1, 1, 1, 0.7f));
 	}
 	const FString Toast = GM->GetToast();
 	if (!Toast.IsEmpty())

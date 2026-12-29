@@ -204,6 +204,21 @@ void FSHMeshKit::Extrude(const TArray<FVector2D>& Profile, float Y0, float Y1)
 	Loft(Profile, 1, [Y0, Y1](float T) { return FTransform(FVector(0.f, FMath::Lerp(Y0, Y1, T), 0.f)); });
 }
 
+void FSHMeshKit::Panel(const FVector& A, const FVector& B, const FVector& C, const FVector& D, float Thickness)
+{
+	const FVector Off = -FVector::CrossProduct(B - A, D - A).GetSafeNormal() * Thickness;
+	const FVector P[8] = {A, B, C, D, A + Off, B + Off, C + Off, D + Off};
+	FVector Mid = FVector::ZeroVector;
+	for (const FVector& Q : P) Mid += Q / 8.f;
+	auto Face = [this, &P, &Mid](int32 I0, int32 I1, int32 I2, int32 I3)
+	{
+		FVector Nf = FVector::CrossProduct(P[I1] - P[I0], P[I3] - P[I0]).GetSafeNormal();
+		if (FVector::DotProduct(Nf, (P[I0] + P[I1] + P[I2] + P[I3]) * 0.25f - Mid) < 0.f) Nf = -Nf;
+		Quad(Add(P[I0], Nf), Add(P[I1], Nf), Add(P[I2], Nf), Add(P[I3], Nf));
+	};
+	Face(0, 1, 2, 3); Face(4, 5, 6, 7); Face(0, 1, 5, 4); Face(1, 2, 6, 5); Face(2, 3, 7, 6); Face(3, 0, 4, 7);
+}
+
 UProceduralMeshComponent* FSHMeshKit::Make(AActor* Owner, USceneComponent* Parent, UMaterialInterface* Mat, bool bShadow) const
 {
 	if (IsEmpty()) return nullptr;

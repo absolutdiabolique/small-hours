@@ -34,14 +34,16 @@ struct FSHSettings
 	UPROPERTY() int32 Weather = 0;                // 0 changing (showers and fog banks on the stage), 1 clear, 2 rain, 3 fog
 	UPROPERTY() bool bGhost = true;               // the tail lights of your best run
 	UPROPERTY() bool bTraffic = true;             // oncoming cars
-	// Graphics (each level 0 low .. 3 ultra; the preset sets all four)
-	UPROPERTY() int32 GfxPreset = 2;              // 0 low, 1 medium, 2 high, 3 ultra, 4 custom
+	// Graphics (each level 0 low, 1 medium, 2 high, 3 ultra, 4 cinematic; the preset sets all five)
+	UPROPERTY() int32 GfxPreset = 2;              // a level, or 5 custom
 	UPROPERTY() int32 GfxResolution = 0;          // 0 automatic (holds the frame rate), 1 100%, 2 85%, 3 70%, 4 50%
-	UPROPERTY() int32 GfxFrameCap = 1;            // 30, 60, 120, none
+	UPROPERTY() int32 GfxFrameCap = 1;            // the target frame rate: 30, 60, 90, 120, 144, 240, unlimited
 	UPROPERTY() bool bVSync = false;
+	UPROPERTY() bool bGfxAuto = false;            // detection picked the level, and the road check keeps adjusting it
 	UPROPERTY() int32 GfxShadows = 2;
 	UPROPERTY() int32 GfxTrees = 2;               // tree density, draw distance, geometry detail
-	UPROPERTY() int32 GfxEffects = 2;             // clouds, fog, reflections, shading
+	UPROPERTY() int32 GfxLighting = 2;            // global illumination and reflections (Lumen from Ultra up)
+	UPROPERTY() int32 GfxEffects = 2;             // clouds, fog, shading
 	UPROPERTY() int32 GfxPost = 2;                // post-processing and anti-aliasing
 };
 
@@ -105,6 +107,13 @@ public:
 	ESHMenu GetMenu() const { return Menu; }
 	/** The frame rate and render resolution, for the graphics menu. */
 	FString GetPerfLine() const;
+	/** What detection found (or how to use it), for the graphics menu. */
+	FString GetGraphicsNote() const;
+	/** Picks the best quality level this computer can hold at the target frame rate: times the scene on screen at each
+	 *  level, from Cinematic down (a few seconds), applies the first that holds, and checks it on the road. */
+	void DetectGraphics();
+	bool IsDetectingGraphics() const { return DetectLevel >= 0; }
+	FString GetDetectText() const;
 	int32 GetMenuIndex() const { return MenuIndex; }
 	TArray<FString> GetMenuItems() const;
 	FString GetMenuTitle() const;
@@ -267,6 +276,7 @@ private:
 	bool bSymptomTest = false;
 	void UpdateSymptomVideo(float RealDt);
 	void UpdateLookTest(float RealDt);
+	void UpdateCarTest(float RealDt);
 	void UpdateWeather(float Dt);
 	void UpdateGhostTest(float RealDt);
 	void UpdateTrafficTest(float RealDt);
@@ -277,6 +287,25 @@ private:
 	void LoadSettings();
 	/** Puts the graphics settings into effect: the engine's quality levels, and the few settings tuned for this game. */
 	void ApplyGraphics() const;
+	float TargetFps() const;
+	/** While detection is in charge (bGfxAuto), on the road: steps the level down if it can't hold the target even at
+	 *  its lowest resolution, or up if what this level costs on the road says the next would hold it. */
+	void UpdateGraphicsCheck(float RealDt);
+	bool bGfxSaved = false;         // the settings file had graphics in it (else detect on the first run)
+	bool bDetectPending = false;
+	float DetectDelay = 4.f;        // the first run waits for the world to build before timing it
+	float GfxCheckTime = 0.f, GfxCheckLowRes = 0.f, GfxCheckShare = 0.f, GfxCheckGpu = 0.f;
+	double GfxLastStepDown = -1e9;  // real seconds
+	int32 GfxCheckFrames = 0;
+	void ResetGraphicsCheck() { GfxCheckTime = GfxCheckLowRes = GfxCheckShare = GfxCheckGpu = 0.f; GfxCheckFrames = 0; }
+	int32 DetectLevel = -1;         // the level being timed, or -1
+	float DetectTimer = 0.f;
+	TArray<float> DetectSamples;
+	void UpdateDetect(float RealDt);
+	/** Puts a level into effect at a fixed resolution and no frame limit, for timing it. */
+	void ApplyDetectLevel(int32 Level);
+	/** The share of the screen's pixels Cinematic may render, at most (above 1 is supersampling). */
+	float MaxShare() const;
 	void SaveSettings() const;
 	float SavedExposure = -100.f;
 	bool bGhostTest = false;
@@ -293,6 +322,7 @@ private:
 	float FogTarget() const;
 	float StageKmNow() const;
 	bool bLookTest = false;
+	bool bCarTest = false;   // -shcartest (with -shstory): the cockpit from every look, and the car from outside
 	bool bRadioSurvey = false;
 	bool bSymptomVideo = false;
 	bool bRadioVideo = false;

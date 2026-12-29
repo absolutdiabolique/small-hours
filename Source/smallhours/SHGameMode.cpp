@@ -30,6 +30,7 @@
 #include "Components/StaticMeshComponent.h"
 #include "Engine/Engine.h"
 #include "Scalability.h"
+#include "RenderUtils.h"
 #include "HAL/IConsoleManager.h"
 #include "Kismet/GameplayStatics.h"
 #include "LandscapeProxy.h"
@@ -120,14 +121,18 @@ void ASHGameMode::InitGame(const FString& MapName, const FString& Options, FStri
 	}
 	if (!bAutoTest && !bPhantomTest && !bSymptomTest && !bSymptomVideo && !bLookTest && !bGhostTest && !bTrafficTest && !bLiveTest && !bRadioSurvey) LoadSettings();
 	{
-		// -shgfx=<0..3>: test a quality preset.
+		// -shgfx=<0..4>: test a quality preset.
 		int32 Gfx = -1;
-		if (FParse::Value(FCommandLine::Get(), TEXT("shgfx="), Gfx) && Gfx >= 0 && Gfx <= 3)
+		if (FParse::Value(FCommandLine::Get(), TEXT("shgfx="), Gfx) && Gfx >= 0 && Gfx <= 4)
 		{
-			Settings.GfxPreset = Settings.GfxShadows = Settings.GfxTrees = Settings.GfxEffects = Settings.GfxPost = Gfx;
+			Settings.GfxPreset = Settings.GfxShadows = Settings.GfxTrees = Settings.GfxLighting = Settings.GfxEffects = Settings.GfxPost = Gfx;
 		}
+		// -shgfxauto: as if detection had picked it (the road check adjusts it as it would after detecting).
+		if (FParse::Param(FCommandLine::Get(), TEXT("shgfxauto"))) Settings.bGfxAuto = true;
 	}
 	ApplyGraphics();
+	// The first run picks its graphics itself (test runs keep theirs, unless -shdetect asks).
+	bDetectPending = FParse::Param(FCommandLine::Get(), TEXT("shdetect")) || (!bGfxSaved && !FString(FCommandLine::Get()).Contains(TEXT("-sh")));
 	if (bSymptomVideo)
 	{
 		// Every frame is 1/30 s of game time however long it takes to save, so the clips play back
@@ -150,6 +155,7 @@ void ASHGameMode::InitGame(const FString& MapName, const FString& Options, FStri
 		bZen = false;
 		MasterClock = SHStory::Chapters()[StoryChapter].LocalHours * 3600.0;
 		bRouteTest = FParse::Param(FCommandLine::Get(), TEXT("shroutetest"));
+		bCarTest = FParse::Param(FCommandLine::Get(), TEXT("shcartest"));
 	}
 }
 
@@ -270,6 +276,9 @@ void ASHGameMode::Tick(float DeltaSeconds)
 	const float RealDt = FMath::Min(float(FApp::GetDeltaTime()), 0.1f);
 
 	ToastTimer = FMath::Max(0.f, ToastTimer - RealDt);
+	if (bDetectPending && (DetectDelay -= RealDt) <= 0.f) { bDetectPending = false; DetectGraphics(); }
+	if (IsDetectingGraphics()) UpdateDetect(RealDt);
+	else if (Settings.bGfxAuto) UpdateGraphicsCheck(RealDt);
 	TimeCardTimer = FMath::Max(0.f, TimeCardTimer - RealDt);
 	ResetFade = FMath::Max(0.f, ResetFade - RealDt / 1.5f);
 	if (Phase != ESHPhase::Intro) IntroFade = FMath::Min(1.f, IntroFade + RealDt / 2.5f);
@@ -285,6 +294,7 @@ void ASHGameMode::Tick(float DeltaSeconds)
 	if (bTrafficTest) UpdateTrafficTest(RealDt);
 	if (bLiveTest) UpdateLiveTest(RealDt);
 	if (bRouteTest) UpdateRouteTest(RealDt);
+	if (bCarTest) UpdateCarTest(RealDt);
 	if (bRadioSurvey && Road && Car)
 	{
 		// Where each station can be heard along the stage: one character per 100 m, # clear, . blocked.
@@ -1120,18 +1130,20 @@ TArray<FString> ASHGameMode::GetMenuItems() const
 			TEXT("Back")};
 	case ESHMenu::Graphics:
 	{
-		static const TCHAR* Levels[] = {TEXT("Low"), TEXT("Medium"), TEXT("High"), TEXT("Ultra"), TEXT("Custom")};
+		static const TCHAR* Levels[] = {TEXT("Low"), TEXT("Medium"), TEXT("High"), TEXT("Ultra"), TEXT("Cinematic"), TEXT("Custom")};
 		static const TCHAR* Res[] = {TEXT("Automatic (holds the frame rate)"), TEXT("100%"), TEXT("85%"), TEXT("70%"), TEXT("50%")};
-		static const TCHAR* Caps[] = {TEXT("30 fps"), TEXT("60 fps"), TEXT("120 fps"), TEXT("None")};
-		auto L = [](int32 V) { return Levels[FMath::Clamp(V, 0, 4)]; };
+		static const TCHAR* Targets[] = {TEXT("30 fps"), TEXT("60 fps"), TEXT("90 fps"), TEXT("120 fps"), TEXT("144 fps"), TEXT("240 fps"), TEXT("Unlimited")};
+		auto L = [](int32 V) { return Levels[FMath::Clamp(V, 0, 5)]; };
 		return {
+			TEXT("Detect best settings for this computer"),
 			FString::Printf(TEXT("Quality   <  %s  >"), L(Settings.GfxPreset)),
 			FString::Printf(TEXT("Resolution   <  %s  >"), Res[FMath::Clamp(Settings.GfxResolution, 0, 4)]),
-			FString::Printf(TEXT("Frame rate limit   <  %s  >"), Caps[FMath::Clamp(Settings.GfxFrameCap, 0, 3)]),
+			FString::Printf(TEXT("Target frame rate   <  %s  >"), Targets[FMath::Clamp(Settings.GfxFrameCap, 0, 6)]),
 			FString::Printf(TEXT("VSync   <  %s  >"), Settings.bVSync ? TEXT("On") : TEXT("Off")),
 			FString::Printf(TEXT("Shadows   <  %s  >"), L(Settings.GfxShadows)),
 			FString::Printf(TEXT("Trees and draw distance   <  %s  >"), L(Settings.GfxTrees)),
-			FString::Printf(TEXT("Effects (clouds, fog, reflections)   <  %s  >"), L(Settings.GfxEffects)),
+			FString::Printf(TEXT("Lighting (global illumination, reflections)   <  %s  >"), L(Settings.GfxLighting)),
+			FString::Printf(TEXT("Effects (clouds, fog, shading)   <  %s  >"), L(Settings.GfxEffects)),
 			FString::Printf(TEXT("Post-processing and anti-aliasing   <  %s  >"), L(Settings.GfxPost)),
 			TEXT("Back")};
 	}
@@ -1180,6 +1192,7 @@ void ASHGameMode::MenuMove(int32 Delta)
 
 void ASHGameMode::MenuAdjust(int32 Delta)
 {
+	if (IsDetectingGraphics()) return;   // it is trying each level in turn
 	auto Step = [Delta](float& V, float Lo, float Hi, float S) { V = FMath::Clamp(V + Delta * S, Lo, Hi); };
 	if (Menu == ESHMenu::Pause && bZen && MenuIndex == 2)
 	{
@@ -1225,44 +1238,72 @@ void ASHGameMode::MenuAdjust(int32 Delta)
 	else if (Menu == ESHMenu::Graphics)
 	{
 		FSHSettings& S = Settings;
-		auto Level = [Delta](int32& V) { V = FMath::Clamp(V + Delta, 0, 3); };
+		auto Level = [Delta](int32& V) { V = FMath::Clamp(V + Delta, 0, 4); };
 		switch (MenuIndex)
 		{
-		case 0:
-			S.GfxPreset = (S.GfxPreset >= 4 ? 2 : FMath::Clamp(S.GfxPreset + Delta, 0, 3));
-			S.GfxShadows = S.GfxTrees = S.GfxEffects = S.GfxPost = S.GfxPreset;
+		case 1:
+			S.GfxPreset = (S.GfxPreset >= 5 ? 2 : FMath::Clamp(S.GfxPreset + Delta, 0, 4));
+			S.GfxShadows = S.GfxTrees = S.GfxLighting = S.GfxEffects = S.GfxPost = S.GfxPreset;
 			break;
-		case 1: S.GfxResolution = (S.GfxResolution + Delta + 5) % 5; break;
-		case 2: S.GfxFrameCap = (S.GfxFrameCap + Delta + 4) % 4; break;
-		case 3: S.bVSync = !S.bVSync; break;
-		case 4: Level(S.GfxShadows); break;
-		case 5: Level(S.GfxTrees); break;
-		case 6: Level(S.GfxEffects); break;
-		case 7: Level(S.GfxPost); break;
+		case 2: S.GfxResolution = (S.GfxResolution + Delta + 5) % 5; break;
+		case 3: S.GfxFrameCap = (S.GfxFrameCap + Delta + 7) % 7; break;
+		case 4: S.bVSync = !S.bVSync; break;
+		case 5: Level(S.GfxShadows); break;
+		case 6: Level(S.GfxTrees); break;
+		case 7: Level(S.GfxLighting); break;
+		case 8: Level(S.GfxEffects); break;
+		case 9: Level(S.GfxPost); break;
 		default: return;
 		}
-		if (MenuIndex >= 4)
+		if (MenuIndex != 3 && MenuIndex != 4) S.bGfxAuto = false;   // the player's own choice from here on (a new target, detection follows)
+		ResetGraphicsCheck();
+		if (MenuIndex >= 5)
 		{
-			const bool bSame = S.GfxShadows == S.GfxTrees && S.GfxTrees == S.GfxEffects && S.GfxEffects == S.GfxPost;
-			S.GfxPreset = bSame ? S.GfxShadows : 4;
+			const bool bSame = S.GfxShadows == S.GfxTrees && S.GfxTrees == S.GfxLighting && S.GfxLighting == S.GfxEffects && S.GfxEffects == S.GfxPost;
+			S.GfxPreset = bSame ? S.GfxShadows : 5;
 		}
 		ApplyGraphics();
+	}
+}
+
+namespace
+{
+	// What each level costs, measured on the Mac it was tuned on (an Apple M6) in the heaviest forest (the Blue Ridge):
+	// GPU ms at 1920 x 1080 = Fixed + PerPixel x the share of the pixels rendered. Detection times the scene on the
+	// player's own computer; this only says how a level's time splits between the fixed part and the part that
+	// shrinks with resolution, and gives the README's table. (Measured at 100% and 50% of the screen: Low 14.2 / 7.3
+	// ms, Medium 19.2 / 9.3, High 23.7 / 11.7, Ultra 37.3 / 18.6, Cinematic 41.7 / 21.5.)
+	struct FLevelCost { float Fixed, PerPixel; };
+	constexpr FLevelCost LevelCost[] = {{5.0f, 9.2f}, {6.0f, 13.2f}, {7.7f, 16.0f}, {12.4f, 24.9f}, {14.8f, 26.9f}};
+	constexpr float MeasurePct = 70.f;           // detection times each level at this resolution
+	const TCHAR* LevelNames[] = {TEXT("Low"), TEXT("Medium"), TEXT("High"), TEXT("Ultra"), TEXT("Cinematic")};
+	// The least of the screen a level should need to hold the target: 60% (0.36 of the pixels), or half of a 4K screen,
+	// which TSR upscales well. Below that the next level down, sharper, looks better.
+	float MinShareFor(float Pixels1080) { return Pixels1080 > 3.f ? 0.25f : 0.36f; }
+	float ScreenPixels1080()
+	{
+		const FIntPoint Size = (GEngine && GEngine->GameViewport && GEngine->GameViewport->Viewport) ? GEngine->GameViewport->Viewport->GetSizeXY() : FIntPoint(1920, 1080);
+		return FMath::Max(0.1f, float(Size.X) * float(Size.Y) / (1920.f * 1080.f));
 	}
 }
 
 void ASHGameMode::ApplyGraphics() const
 {
 	const FSHSettings& S = Settings;
-	const int32 Sh = FMath::Clamp(S.GfxShadows, 0, 3), Tr = FMath::Clamp(S.GfxTrees, 0, 3), Fx = FMath::Clamp(S.GfxEffects, 0, 3), Pp = FMath::Clamp(S.GfxPost, 0, 3);
-	// The engine's quality levels: Low here is the engine's Medium (its Low turns the sun's shadows and the
-	// clouds off), High and Ultra its Epic. Ultra adds the finer settings below.
-	auto Engine = [](int32 L) { return FMath::Clamp(L + 1, 1, 3); };
+	const int32 Sh = FMath::Clamp(S.GfxShadows, 0, 4), Tr = FMath::Clamp(S.GfxTrees, 0, 4), Lt = FMath::Clamp(S.GfxLighting, 0, 4),
+		Fx = FMath::Clamp(S.GfxEffects, 0, 4), Pp = FMath::Clamp(S.GfxPost, 0, 4);
+	// The engine's quality levels (0 low .. 3 epic, 4 cinematic): Low here is the engine's Medium (its Low turns the
+	// sun's shadows and the clouds off), High and Ultra its Epic, Cinematic its Cinematic.
+	static const int32 EngineLevel[] = {1, 2, 3, 3, 4};
 	Scalability::FQualityLevels Q = Scalability::GetQualityLevels();
 	const Scalability::FQualityLevels Was = Q;
-	Q.ShadowQuality = Engine(Sh);
-	Q.FoliageQuality = Q.ViewDistanceQuality = Engine(Tr);
-	Q.EffectsQuality = Q.ReflectionQuality = Q.ShadingQuality = Q.GlobalIlluminationQuality = Engine(Fx);
-	Q.PostProcessQuality = Q.AntiAliasingQuality = Engine(Pp);
+	Q.ShadowQuality = EngineLevel[Sh];
+	Q.FoliageQuality = Q.ViewDistanceQuality = EngineLevel[Tr];
+	// (The engine's cinematic GI doubles Lumen's radiance cache for little to see on a moving road: Epic's is used.)
+	Q.GlobalIlluminationQuality = FMath::Min(EngineLevel[Lt], 3);
+	Q.ReflectionQuality = EngineLevel[Lt];
+	Q.EffectsQuality = Q.ShadingQuality = EngineLevel[Fx];
+	Q.PostProcessQuality = Q.AntiAliasingQuality = EngineLevel[Pp];
 	Q.TextureQuality = 3;
 	if (!(Q == Was)) Scalability::SetQualityLevels(Q);
 	auto Set = [](const TCHAR* Name, float V)
@@ -1270,39 +1311,224 @@ void ASHGameMode::ApplyGraphics() const
 		if (IConsoleVariable* C = IConsoleManager::Get().FindConsoleVariable(Name)) C->Set(V, ECVF_SetByCode);
 	};
 	// The sun's virtual shadow map: coarser pages cost less (1.5 was tuned for 60 fps in the forest).
-	static const float VsmBias[] = {2.5f, 2.f, 1.5f, 0.5f};
+	static const float VsmBias[] = {3.f, 2.f, 1.5f, 0.5f, 0.f};
 	Set(TEXT("r.Shadow.Virtual.ResolutionLodBiasDirectional"), VsmBias[Sh]);
 	// How far out the sun's shadows reach: the clipmap's last level covers 2^n cm (18: 2.6 km, 19: 5.2 km;
 	// the engine's 22 is 42 km). Past it the mountains still shade their own far sides, but cast nothing.
-	static const float LastLevel[] = {18.f, 19.f, 19.f, 22.f};
+	static const float LastLevel[] = {18.f, 19.f, 19.f, 22.f, 22.f};
 	Set(TEXT("r.Shadow.Virtual.Clipmap.LastLevel"), LastLevel[Sh]);
 	// Trees: Nanite's triangle size (rasterizing the forest is the biggest cost of a frame), the share of the
 	// trees planted and how far they draw. The last two take effect as new road is built.
-	static const float Edge[] = {4.f, 3.f, 2.f, 1.f};
+	static const float Edge[] = {5.f, 3.f, 2.f, 1.f, 1.f};
 	Set(TEXT("r.Nanite.MaxPixelsPerEdge"), Edge[Tr]);
-	static const float Density[] = {0.45f, 0.7f, 1.f, 1.f};
-	static const float CullM[] = {1200.f, 2200.f, 0.f, 0.f};
+	static const float Density[] = {0.4f, 0.7f, 1.f, 1.f, 1.f};
+	static const float CullM[] = {1000.f, 2200.f, 0.f, 0.f, 0.f};
 	ASHZenRoad::GTreeDensity = Density[Tr];
 	ASHZenRoad::GTreeCullCm = CullM[Tr] * 100.f;
+	// Lighting. Up to High: the sky light with ambient occlusion, and screen-space reflections. Ultra and Cinematic:
+	// Lumen, which bounces the light and shades the sky: the forest darkens under its canopy, the cockpit is lit
+	// through its windows, and the paint and glass reflect what is around them. It traces in hardware where the Mac
+	// can (that sees the road and ground built at runtime, which have no distance fields). Cinematic lights each
+	// reflection's hit in full (paint, glass, mirrors, wet road) instead of from Lumen's cache.
+	const bool bLumen = Lt >= 3 && IsRayTracingEnabled();   // without ray tracing Lumen can't see the runtime-built ground
+	Set(TEXT("r.DynamicGlobalIlluminationMethod"), bLumen ? 1.f : 0.f);
+	Set(TEXT("r.ReflectionMethod"), bLumen ? 1.f : 2.f);
+	Set(TEXT("r.Lumen.HardwareRayTracing"), 1.f);
+	Set(TEXT("r.Lumen.HardwareRayTracing.LightingMode"), Lt >= 4 ? 2.f : 0.f);
 	// Volumetric fog (the night's fog banks and the headlight shafts in them): its grid.
-	static const float FogCell[] = {16.f, 16.f, 12.f, 8.f}, FogSlices[] = {64.f, 64.f, 96.f, 128.f};
+	static const float FogCell[] = {16.f, 16.f, 12.f, 8.f, 6.f}, FogSlices[] = {48.f, 64.f, 96.f, 128.f, 128.f};
 	Set(TEXT("r.VolumetricFog.GridPixelSize"), FogCell[Fx]);
 	Set(TEXT("r.VolumetricFog.GridSizeZ"), FogSlices[Fx]);
-	// Frame rate and resolution. The route tests measure the frame rate, so they run without a limit.
+	// Frame rate and resolution. The target frame rate is held two ways: automatic resolution renders fewer pixels
+	// when a frame runs long, and the frame rate is capped at it (Unlimited holds 60 and caps nothing). Each level has
+	// a floor it won't go below (Low's is a third of the screen, upscaled, for slow graphics cards) and Cinematic may
+	// go above the screen's resolution when there's time to spare. The route tests measure, so they run uncapped.
 	const bool bMeasuring = FParse::Param(FCommandLine::Get(), TEXT("shroutetest")) || FParse::Param(FCommandLine::Get(), TEXT("shperf"))
 		|| FParse::Param(FCommandLine::Get(), TEXT("shautotest"));
-	static const float Fps[] = {30.f, 60.f, 120.f, 0.f};
-	const float Cap = bMeasuring ? 0.f : Fps[FMath::Clamp(S.GfxFrameCap, 0, 3)];
+	const float Target = TargetFps();
+	const float Cap = (bMeasuring || S.GfxFrameCap >= 6) ? 0.f : Target;
 	Set(TEXT("t.MaxFPS"), Cap);
 	Set(TEXT("r.VSync"), (S.bVSync && !bMeasuring) ? 1.f : 0.f);
-	Set(TEXT("r.DynamicRes.FrameTimeBudget"), 1000.f / (Cap > 0.f ? Cap : 60.f));
+	Set(TEXT("r.DynamicRes.FrameTimeBudget"), 1000.f / Target);
+	const int32 Overall = S.GfxPreset <= 4 ? S.GfxPreset : FMath::RoundToInt((Sh + Tr + Lt + Fx + Pp) / 5.f);
+	static const float MinPct[] = {33.f, 50.f, 50.f, 50.f, 60.f};
+	const float MaxPct[] = {100.f, 100.f, 100.f, 100.f, FMath::Sqrt(MaxShare()) * 100.f};
 	static const float Pct[] = {100.f, 100.f, 85.f, 70.f, 50.f};
 	const int32 R = FMath::Clamp(S.GfxResolution, 0, 4);
 	Set(TEXT("r.DynamicRes.OperationMode"), R == 0 ? 2.f : 0.f);
-	Set(TEXT("r.DynamicRes.MinScreenPercentage"), Tr == 0 ? 50.f : 55.f);
+	Set(TEXT("r.DynamicRes.MinScreenPercentage"), MinPct[Overall]);
+	Set(TEXT("r.DynamicRes.MaxScreenPercentage"), MaxPct[Overall]);
 	Set(TEXT("r.ScreenPercentage"), Pct[R]);
-	UE_LOG(LogTemp, Log, TEXT("SmallHours graphics: shadows %d, trees %d, effects %d, post %d, resolution %s, limit %s, vsync %s"),
-		Sh, Tr, Fx, Pp, R == 0 ? TEXT("auto") : *FString::Printf(TEXT("%.0f%%"), Pct[R]), Cap > 0.f ? *FString::Printf(TEXT("%.0f"), Cap) : TEXT("none"), S.bVSync ? TEXT("on") : TEXT("off"));
+	UE_LOG(LogTemp, Log, TEXT("SmallHours graphics: shadows %d, trees %d, lighting %d%s, effects %d, post %d, resolution %s, limit %s, vsync %s"),
+		Sh, Tr, Lt, (Lt >= 3 && !bLumen) ? TEXT(" (no ray tracing: no Lumen)") : TEXT(""), Fx, Pp, R == 0 ? *FString::Printf(TEXT("auto (%.0f fps, %.0f-%.0f%%)"), Target, MinPct[Overall], MaxPct[Overall]) : *FString::Printf(TEXT("%.0f%%"), Pct[R]),
+		Cap > 0.f ? *FString::Printf(TEXT("%.0f"), Cap) : TEXT("none"), S.bVSync ? TEXT("on") : TEXT("off"));
+}
+
+float ASHGameMode::TargetFps() const
+{
+	float Fps = 0.f;
+	if (FParse::Value(FCommandLine::Get(), TEXT("shtarget="), Fps) && Fps >= 20.f) return Fps;   // tests
+	static const float Targets[] = {30.f, 60.f, 90.f, 120.f, 144.f, 240.f, 60.f};
+	return Targets[FMath::Clamp(Settings.GfxFrameCap, 0, 6)];
+}
+
+float ASHGameMode::MaxShare() const
+{
+	// Up to 150% resolution (TSR supersampling) on screens up to 1440p, no more than a 4K frame's pixels. Automatic
+	// resolution keeps its buffers at this size, so it is kept to what the fastest graphics cards can use.
+	return FMath::Clamp(4.f / ScreenPixels1080(), 1.f, 2.25f);
+}
+
+void ASHGameMode::ApplyDetectLevel(int32 Level)
+{
+	FSHSettings& S = Settings;
+	S.GfxPreset = S.GfxShadows = S.GfxTrees = S.GfxLighting = S.GfxEffects = S.GfxPost = Level;
+	ApplyGraphics();
+	IConsoleManager& CM = IConsoleManager::Get();
+	auto Set = [&CM](const TCHAR* Name, float V) { if (IConsoleVariable* C = CM.FindConsoleVariable(Name)) C->Set(V, ECVF_SetByCode); };
+	Set(TEXT("r.DynamicRes.OperationMode"), 0.f);
+	Set(TEXT("r.ScreenPercentage"), MeasurePct);
+	Set(TEXT("t.MaxFPS"), 0.f);
+	Set(TEXT("r.VSync"), 0.f);
+	DetectLevel = Level;
+	DetectTimer = 0.f;
+	DetectSamples.Reset();
+}
+
+void ASHGameMode::DetectGraphics()
+{
+	if (IsDetectingGraphics()) return;
+	ApplyDetectLevel(IsRayTracingEnabled() ? 4 : 2);   // Ultra and Cinematic need ray tracing (Lumen)
+	UE_LOG(LogTemp, Log, TEXT("SmallHours detect: timing the scene at %.0f fps, from %s down"), TargetFps(), LevelNames[DetectLevel]);
+}
+
+void ASHGameMode::UpdateDetect(float RealDt)
+{
+	// Let each level settle (Lumen gathers its lighting, the first frames compile), then take the GPU's time per frame
+	// for a moment. The median: a hitch or two doesn't count. From that and how the level's time splits (LevelCost),
+	// work out the share of the screen it can render and still hold the target with a tenth to spare.
+	DetectTimer += RealDt;
+	if (DetectTimer < 0.7f) return;
+	float Ms = FPlatformTime::ToMilliseconds(RHIGetGPUFrameCycles());
+	if (Ms <= 0.f) Ms = FApp::GetDeltaTime() * 1000.f;   // no GPU timer: the frame time (no limit is set while timing)
+	DetectSamples.Add(Ms);
+	if (bRouteTest && DetectSamples.Num() == 1 && DetectLevel == 2) FScreenshotRequest::RequestScreenshot(TEXT("SH_R0_detect"), true, false);
+	if (DetectTimer < 1.6f || DetectSamples.Num() < 6) return;
+	DetectSamples.Sort();
+	float Gpu = DetectSamples[DetectSamples.Num() / 2];
+	float Scale = 1.f;
+	if (FParse::Value(FCommandLine::Get(), TEXT("shgpuscale="), Scale) && Scale > 0.f) Gpu /= Scale;   // tests: pretend to be a faster or slower GPU
+	const int32 L = DetectLevel;
+	const float Pixels = ScreenPixels1080(), M = FMath::Square(MeasurePct / 100.f);
+	const float RefFixed = LevelCost[L].Fixed, RefPix = LevelCost[L].PerPixel * Pixels * M;
+	const float Fixed = Gpu * RefFixed / (RefFixed + RefPix), PerShare = (Gpu - Fixed) / M;   // ms for the whole screen
+	const float Budget = 1000.f / TargetFps() * 0.9f;
+	const float Share = (Budget - Fixed) / FMath::Max(0.01f, PerShare);
+	const bool bHolds = Share >= MinShareFor(Pixels);
+	UE_LOG(LogTemp, Log, TEXT("SmallHours detect: %s takes %.1f ms at %.0f%% (%d frames): it could render %.0f%% of the screen at %.0f fps%s"),
+		LevelNames[L], Gpu, MeasurePct, DetectSamples.Num(), FMath::Sqrt(FMath::Max(Share, 0.f)) * 100.f, TargetFps(), bHolds ? TEXT(": chosen") : TEXT(""));
+	if (!bHolds && L > 0) { ApplyDetectLevel(L - 1); return; }
+
+	FSHSettings& S = Settings;
+	DetectLevel = -1;
+	S.GfxPreset = S.GfxShadows = S.GfxTrees = S.GfxLighting = S.GfxEffects = S.GfxPost = L;
+	S.GfxResolution = 0;
+	ApplyGraphics();
+	S.bGfxAuto = true;
+	ResetGraphicsCheck();
+	GfxLastStepDown = -1e9;
+	SaveSettings();
+	const float FullFps = 1000.f / FMath::Max(1.f, Fixed + PerShare * FMath::Square(0.33f));
+	if (!bHolds) ShowToast(FString::Printf(TEXT("Graphics: Low. This computer holds about %.0f fps at the lowest resolution"), FMath::Min(FullFps, TargetFps())), 6.f);
+	else ShowToast(FString::Printf(TEXT("Graphics: %s, holding %.0f fps"), LevelNames[L], TargetFps()));
+	if (FParse::Param(FCommandLine::Get(), TEXT("shdetecttable")))
+	{
+		// For the README: the level and resolution a computer N times this one's speed gets at 1080p, 1440p and 4K.
+		const float Speed = (LevelCost[L].Fixed + LevelCost[L].PerPixel * Pixels * M) / Gpu;
+		UE_LOG(LogTemp, Log, TEXT("SmallHours detect table: this computer is %.2fx the reference"), Speed);
+		for (float X : {0.15f, 0.25f, 0.33f, 0.5f, 0.75f, 1.f, 1.5f, 2.f, 3.f, 4.f, 6.f, 8.f, 12.f})
+		{
+			FString Row = FString::Printf(TEXT("%5.2fx:"), X);
+			for (float P : {1.f, 1.7778f, 4.f})
+			{
+				const float B = 1000.f / TargetFps() * 0.9f * X;
+				int32 Got = 0;
+				float Sh2 = 0.f;
+				for (int32 K = IsRayTracingEnabled() ? 4 : 2; K >= 0; --K)
+				{
+					Sh2 = (B - LevelCost[K].Fixed) / (LevelCost[K].PerPixel * P);
+					if (K == 0 || Sh2 >= MinShareFor(P)) { Got = K; break; }
+				}
+				const float MaxSh = FMath::Clamp(4.f / P, 1.f, 2.25f);
+				Row += FString::Printf(TEXT("  %-9s %3.0f%%"), LevelNames[Got], FMath::Sqrt(FMath::Clamp(Sh2, 0.f, Got == 4 ? MaxSh : 1.f)) * 100.f);
+			}
+			UE_LOG(LogTemp, Log, TEXT("SmallHours detect table %s"), *Row);
+		}
+	}
+}
+
+FString ASHGameMode::GetDetectText() const
+{
+	return IsDetectingGraphics() ? FString::Printf(TEXT("Finding the best graphics for this computer: timing %s"), LevelNames[DetectLevel]) : FString();
+}
+
+void ASHGameMode::UpdateGraphicsCheck(float RealDt)
+{
+	// Count frames while driving (not paused, not in a menu): the frame rate, the GPU's time per frame and the share of
+	// the screen rendered. Every 12 s:
+	//  - short of the target, with the resolution at its floor half the time: this level is too much here, step down;
+	//  - holding the target, and what this level costs on the road (scaled by how the levels compare, LevelCost) says
+	//    the next level up would hold it at the same share of the screen detection asks for: step up.
+	// Detection times the scene where the player happens to be; the road has the last word, in every chapter and mode,
+	// for as long as the player leaves the level to detection. No step up within 3 minutes of a step down: a heavy
+	// stretch of forest doesn't send it back and forth.
+	if (Phase != ESHPhase::Driving || Menu != ESHMenu::None) return;
+	GfxCheckTime += RealDt;
+	GfxCheckFrames++;
+	GfxCheckGpu += FPlatformTime::ToMilliseconds(RHIGetGPUFrameCycles());
+	FDynamicResolutionStateInfos Infos;
+	GEngine->GetDynamicResolutionCurrentStateInfos(Infos);
+	const IConsoleVariable* MinPct = IConsoleManager::Get().FindConsoleVariable(TEXT("r.DynamicRes.MinScreenPercentage"));
+	const float Res = Infos.Status == EDynamicResolutionStatus::Enabled ? Infos.ResolutionFractionApproximations[GDynamicPrimaryResolutionFraction] : 1.f;
+	if (MinPct && Res <= MinPct->GetFloat() / 100.f + 0.03f) GfxCheckLowRes += RealDt;
+	GfxCheckShare += FMath::Square(Res) * RealDt;
+	if (GfxCheckTime < 12.f) return;
+	const float Fps = GfxCheckFrames / GfxCheckTime, GpuMs = GfxCheckGpu / FMath::Max(1, GfxCheckFrames), Target = TargetFps();
+	const float Share = GfxCheckShare / GfxCheckTime, Pixels = ScreenPixels1080();
+	FSHSettings& S = Settings;
+	const int32 L = S.GfxPreset;
+	float NextShare = 0.f;
+	if (L >= 0 && L < 4 && !(L + 1 >= 3 && !IsRayTracingEnabled()) && GpuMs > 0.f)
+	{
+		const float Scale = GpuMs / (LevelCost[L].Fixed + LevelCost[L].PerPixel * Pixels * Share);   // this road, this GPU, vs the reference
+		const float Budget = 1000.f / Target * 0.9f;
+		NextShare = (Budget / Scale - LevelCost[L + 1].Fixed) / (LevelCost[L + 1].PerPixel * Pixels);
+	}
+	const bool bShort = Fps < Target * 0.9f && GfxCheckLowRes > GfxCheckTime * 0.5f && L > 0 && L <= 4;
+	const double Now = FPlatformTime::Seconds();
+	const bool bRoom = !bShort && Fps >= Target * 0.95f && NextShare >= MinShareFor(Pixels) && Now - GfxLastStepDown > 180.0;
+	UE_LOG(LogTemp, Log, TEXT("SmallHours detect check: %s, %.0f fps (target %.0f), GPU %.1f ms at %.0f%% resolution (at its floor %.0f%% of the time); the next level could render %.0f%%%s"),
+		L <= 4 ? LevelNames[FMath::Clamp(L, 0, 4)] : TEXT("Custom"), Fps, Target, GpuMs, FMath::Sqrt(Share) * 100.f, GfxCheckLowRes / GfxCheckTime * 100.f,
+		FMath::Sqrt(FMath::Max(NextShare, 0.f)) * 100.f, bShort ? TEXT(": stepping down") : bRoom ? TEXT(": stepping up") : TEXT(""));
+	ResetGraphicsCheck();
+	if (L > 4 || (!bShort && !bRoom)) return;   // it holds
+	const int32 Level = L + (bShort ? -1 : 1);
+	if (bShort) GfxLastStepDown = Now;
+	S.GfxPreset = S.GfxShadows = S.GfxTrees = S.GfxLighting = S.GfxEffects = S.GfxPost = Level;
+	ApplyGraphics();
+	SaveSettings();
+	ShowToast(FString::Printf(TEXT("Graphics %s to %s to hold %.0f fps"), bShort ? TEXT("lowered") : TEXT("raised"), LevelNames[Level], Target));
+}
+
+FString ASHGameMode::GetGraphicsNote() const
+{
+	const FString RT = IsRayTracingEnabled() ? TEXT("Ultra and Cinematic light the scene with Lumen, ray traced.")
+		: TEXT("This graphics card can't ray trace, so Ultra and Cinematic light the scene as High does.");
+	if (Settings.bGfxAuto)
+	{
+		return FString::Printf(TEXT("Detected. The quality follows the road to hold the target frame rate, until you change it. %s"), *RT);
+	}
+	return FString::Printf(TEXT("Detect picks the best level this computer holds at the target frame rate. %s"), *RT);
 }
 
 FString ASHGameMode::GetPerfLine() const
@@ -1318,6 +1544,7 @@ FString ASHGameMode::GetPerfLine() const
 
 void ASHGameMode::MenuConfirm()
 {
+	if (IsDetectingGraphics()) return;
 	switch (Menu)
 	{
 	case ESHMenu::Pause:
@@ -1354,7 +1581,8 @@ void ASHGameMode::MenuConfirm()
 		else MenuAdjust(1);
 		break;
 	case ESHMenu::Graphics:
-		if (MenuIndex == 8) { SaveSettings(); Menu = ESHMenu::Settings; MenuIndex = 15; }
+		if (MenuIndex == 0) DetectGraphics();
+		else if (MenuIndex == 10) { SaveSettings(); Menu = ESHMenu::Settings; MenuIndex = 15; }
 		else MenuAdjust(1);
 		break;
 	case ESHMenu::Nap:
@@ -1557,6 +1785,7 @@ namespace
 
 void ASHGameMode::SaveSettings() const
 {
+	if (FString(FCommandLine::Get()).Contains(TEXT(" -sh"))) return;   // test runs (graphics detection among them) leave the player's settings alone
 	FString Out;
 	auto F = [&Out](const TCHAR* Key, float V) { Out += FString::Printf(TEXT("%s=%g\n"), Key, V); };
 	F(TEXT("MicrosleepIntensity"), Settings.MicrosleepIntensity);
@@ -1572,12 +1801,14 @@ void ASHGameMode::SaveSettings() const
 	F(TEXT("Weather"), float(Settings.Weather));
 	F(TEXT("Ghost"), Settings.bGhost ? 1.f : 0.f);
 	F(TEXT("Traffic"), Settings.bTraffic ? 1.f : 0.f);
-	F(TEXT("GfxPreset"), float(Settings.GfxPreset));
+	F(TEXT("GfxQuality"), float(Settings.GfxPreset));   // the five-level scheme (v0.5); GfxPreset was the four-level one
 	F(TEXT("GfxResolution"), float(Settings.GfxResolution));
-	F(TEXT("GfxFrameCap"), float(Settings.GfxFrameCap));
+	F(TEXT("GfxTarget"), float(Settings.GfxFrameCap));   // the target frame rate (v0.5); GfxFrameCap was the old limit
 	F(TEXT("VSync"), Settings.bVSync ? 1.f : 0.f);
+	F(TEXT("GfxAuto"), Settings.bGfxAuto ? 1.f : 0.f);
 	F(TEXT("GfxShadows"), float(Settings.GfxShadows));
 	F(TEXT("GfxTrees"), float(Settings.GfxTrees));
+	F(TEXT("GfxLighting"), float(Settings.GfxLighting));
 	F(TEXT("GfxEffects"), float(Settings.GfxEffects));
 	F(TEXT("GfxPost"), float(Settings.GfxPost));
 	if (bStory)
@@ -1600,6 +1831,7 @@ void ASHGameMode::LoadSettings()
 	if (!FFileHelper::LoadFileToString(In, *SettingsPath())) return;
 	TArray<FString> Lines;
 	In.ParseIntoArrayLines(Lines);
+	bool bQualityKey = false, bLightingKey = false;
 	for (const FString& Line : Lines)
 	{
 		FString Key, Value;
@@ -1620,16 +1852,22 @@ void ASHGameMode::LoadSettings()
 		else if (Key == TEXT("DayExposureOffset")) SavedDayOffset = FMath::Clamp(V, -3.f, 3.f);
 		else if (Key.StartsWith(TEXT("StoryBest_"))) StoryBest.Add(Key.RightChop(10), V);
 		else if (Key == TEXT("Traffic")) Settings.bTraffic = V > 0.5f;
-		else if (Key == TEXT("GfxPreset")) Settings.GfxPreset = FMath::Clamp(FMath::RoundToInt(V), 0, 4);
+		else if (Key == TEXT("GfxPreset")) { bGfxSaved = true; if (!bQualityKey) Settings.GfxPreset = FMath::RoundToInt(V) >= 4 ? 5 : FMath::Clamp(FMath::RoundToInt(V), 0, 3); }   // old saves: 4 was custom
+		else if (Key == TEXT("GfxQuality")) { Settings.GfxPreset = FMath::Clamp(FMath::RoundToInt(V), 0, 5); bQualityKey = true; bGfxSaved = true; }
+		else if (Key == TEXT("GfxLighting")) { Settings.GfxLighting = FMath::Clamp(FMath::RoundToInt(V), 0, 4); bLightingKey = true; }
 		else if (Key == TEXT("GfxResolution")) Settings.GfxResolution = FMath::Clamp(FMath::RoundToInt(V), 0, 4);
-		else if (Key == TEXT("GfxFrameCap")) Settings.GfxFrameCap = FMath::Clamp(FMath::RoundToInt(V), 0, 3);
+		else if (Key == TEXT("GfxFrameCap")) { static const int32 Old[] = {0, 1, 3, 6}; Settings.GfxFrameCap = Old[FMath::Clamp(FMath::RoundToInt(V), 0, 3)]; }   // 30, 60, 120, none
+		else if (Key == TEXT("GfxTarget")) Settings.GfxFrameCap = FMath::Clamp(FMath::RoundToInt(V), 0, 6);
 		else if (Key == TEXT("VSync")) Settings.bVSync = V > 0.5f;
-		else if (Key == TEXT("GfxShadows")) Settings.GfxShadows = FMath::Clamp(FMath::RoundToInt(V), 0, 3);
-		else if (Key == TEXT("GfxTrees")) Settings.GfxTrees = FMath::Clamp(FMath::RoundToInt(V), 0, 3);
-		else if (Key == TEXT("GfxEffects")) Settings.GfxEffects = FMath::Clamp(FMath::RoundToInt(V), 0, 3);
-		else if (Key == TEXT("GfxPost")) Settings.GfxPost = FMath::Clamp(FMath::RoundToInt(V), 0, 3);
+		else if (Key == TEXT("GfxAuto")) Settings.bGfxAuto = V > 0.5f;
+		else if (Key == TEXT("GfxShadows")) Settings.GfxShadows = FMath::Clamp(FMath::RoundToInt(V), 0, 4);
+		else if (Key == TEXT("GfxTrees")) Settings.GfxTrees = FMath::Clamp(FMath::RoundToInt(V), 0, 4);
+		else if (Key == TEXT("GfxEffects")) Settings.GfxEffects = FMath::Clamp(FMath::RoundToInt(V), 0, 4);
+		else if (Key == TEXT("GfxPost")) Settings.GfxPost = FMath::Clamp(FMath::RoundToInt(V), 0, 4);
 		else if (Key == TEXT("Exposure")) SavedExposure = V;
 	}
+	// Saves from before the Lighting setting: it follows the preset (a custom mix keeps its effects level).
+	if (!bLightingKey) Settings.GfxLighting = FMath::Clamp(Settings.GfxPreset <= 4 ? Settings.GfxPreset : Settings.GfxEffects, 0, 4);
 	UE_LOG(LogTemp, Log, TEXT("SmallHours: settings loaded from %s"), *SettingsPath());
 }
 
@@ -2355,6 +2593,59 @@ void ASHGameMode::UpdateSymptomVideo(float RealDt)
 // ---------------------------------------------------------------------------------------------
 // Look test (-shlooktest [-shlookname=X]): a screenshot of each part of the stage at the starting
 // fatigue, then a few at higher fatigue, for comparing the look before and after a change.
+
+void ASHGameMode::UpdateCarTest(float RealDt)
+{
+	// The cockpit from every way the driver can look, then the car from outside: with the body off, to see how the
+	// cockpit's parts meet, and whole.
+	AutoTime += RealDt;
+	if (!Car || !Road) return;
+	if (Phase == ESHPhase::Intro && AutoTime > 1.5f) BeginTrial();
+	if (Phase != ESHPhase::Driving) return;
+	Car->bSuppressMicrosleeps = true;
+	struct FShot { const TCHAR* Label; float Yaw, Pitch; FVector Cam; bool bInterior, bExterior; };
+	auto Look = [](const TCHAR* L, float Y, float P) { return FShot{L, Y, P, FVector::ZeroVector, true, false}; };
+	auto Out = [](const TCHAR* L, const FVector& At, bool bI, bool bE) { return FShot{L, 0.f, 0.f, At, bI, bE}; };
+	static const TArray<FShot> Shots = {
+		Look(TEXT("ahead"), 0.f, 0.f), Look(TEXT("left60"), -60.f, -10.f), Look(TEXT("left100"), -100.f, -5.f), Look(TEXT("left110_down"), -110.f, -30.f),
+		Look(TEXT("right45"), 45.f, -8.f), Look(TEXT("right80"), 80.f, -15.f), Look(TEXT("right110"), 110.f, -20.f), Look(TEXT("right110_down"), 110.f, -42.f),
+		Look(TEXT("down"), 0.f, -45.f), Look(TEXT("down_centre"), 35.f, -45.f), Look(TEXT("up_left"), -35.f, 28.f), Look(TEXT("up_right"), 35.f, 28.f),
+		Out(TEXT("cut_left"), FVector(10.f, -420.f, 260.f), true, false), Out(TEXT("cut_front"), FVector(380.f, 160.f, 300.f), true, false),
+		Out(TEXT("cut_top"), FVector(-10.f, 0.f, 520.f), true, false), Out(TEXT("cut_rear"), FVector(-380.f, -220.f, 280.f), true, false),
+		Out(TEXT("body_front"), FVector(520.f, -380.f, 170.f), false, true), Out(TEXT("body_side"), FVector(0.f, -600.f, 130.f), false, true),
+		Out(TEXT("body_rear"), FVector(-520.f, 380.f, 190.f), false, true), Out(TEXT("body_high"), FVector(260.f, -330.f, 420.f), false, true),
+	};
+	static int32 Index = -1;
+	static float Timer = 1.5f;
+	static bool bShot = false;
+	static FString Name;
+	if (Name.IsEmpty() && !FParse::Value(FCommandLine::Get(), TEXT("shcarname="), Name)) Name = TEXT("car");
+	Timer -= RealDt;
+	if (Timer > 0.f) return;
+	if (Index >= 0 && Index < Shots.Num() && !bShot)
+	{
+		bShot = true;
+		Timer = 0.3f;
+		FScreenshotRequest::RequestScreenshot(FString::Printf(TEXT("SH_C%02d_%s_%s"), Index, Shots[Index].Label, *Name), true, false);
+		return;
+	}
+	bShot = false;
+	if (++Index >= Shots.Num())
+	{
+		UE_LOG(LogTemp, Log, TEXT("SmallHours cartest: done"));
+		Quit();
+		Index = 1 << 20;
+		return;
+	}
+	const FShot& S = Shots[Index];
+	if (S.Cam.IsZero()) Car->TestView(S.Yaw, S.Pitch);
+	else
+	{
+		const FVector Target(-20.f, 0.f, S.bExterior ? 70.f : 95.f);
+		Car->TestCamera(S.Cam, (Target - S.Cam).Rotation(), S.bInterior, S.bExterior);
+	}
+	Timer = 1.2f;   // the exposure, the shadows and Lumen settle
+}
 
 void ASHGameMode::UpdateLookTest(float RealDt)
 {

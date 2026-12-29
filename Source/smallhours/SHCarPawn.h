@@ -120,6 +120,18 @@ public:
 	/** Tests: hold the head turned (deg, + = right), and keep microsleeps away. */
 	void TestLook(float Deg) { LookYaw = Deg; LookIdle = 0.f; }
 	bool bSuppressMicrosleeps = false;
+	/** The car test (-shcartest): hold a look (deg), or put the camera at a place in the car's frame, showing the cockpit
+	 *  and the body as asked. */
+	void TestView(float InYaw, float InPitch) { LookYaw = InYaw; LookPitch = InPitch; LookIdle = -1e6f; bTestCamera = false; TestParts(true, false); }
+	void TestCamera(const FVector& Loc, const FRotator& Rot, bool bInterior, bool bExterior) { bTestCamera = true; TestCamLoc = Loc; TestCamRot = Rot; TestParts(bInterior, bExterior); }
+	void TestParts(bool bInterior, bool bExterior)
+	{
+		for (UPrimitiveComponent* C : InteriorParts) if (C) C->SetVisibility(bInterior);
+		for (UPrimitiveComponent* C : ExteriorParts) if (C) C->SetVisibility(bExterior);
+	}
+	bool bTestCamera = false;
+	FVector TestCamLoc = FVector::ZeroVector;
+	FRotator TestCamRot = FRotator::ZeroRotator;
 
 	// --- fatigue symptoms (SHSymptoms)
 	USHSymptoms* GetSymptoms() const { return Symptoms; }

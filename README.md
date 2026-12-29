@@ -204,7 +204,17 @@ time-control hut, in menus and after a crash.
     hood and a three-spoke leather wheel with column stalks. The pillars, header rail, headlining, sun
     visors and rear-view mirror are all modelled, and so are the door cards, armrests, door mirrors,
     working wipers, a centre stack with vents, a cassette radio (its display shows the station) and
-    heater knobs, and the passenger seat.
+    heater knobs, and the passenger seat. Everything joins up: the A-pillars lie along the windscreen's
+    edge and meet the dashboard and roof rails, the visors hang from the headlining, the console runs
+    into the centre stack, and there's a carpeted floor with a transmission tunnel, toe board, sill
+    plates and pedals (the accelerator always to the right of the brake). The doors have cards, map
+    pockets, belt cappings and a black sail where the mirror arm mounts. Both seats stand on bases and
+    runners, and there's a rear bench and parcel shelf.
+  - **Body** (seen in the crash camera and the car test): one lofted shell, from the bumpers' line to
+    the waist, following the bonnet and boot. The glasshouse is solid panels lying on the glass planes
+    (windscreen, rear window, side glass), with paint pillars, a roof, chrome drip rails, door seams and
+    handles, a rubbing strip, bumpers, grille, number plate and mirrors. The wheels sit in black arch
+    liners.
   - **Instruments**: an analogue speedometer and tachometer (red from 6000) with backlit orange
     scales and sprung needles, and a fuel gauge in the tachometer. There's an LCD clock, gear display
     and odometer, plus warning lamps (main beam, fan, charge, oil, low fuel). With the ignition off at
@@ -470,18 +480,87 @@ title shows the frame rate and the resolution TSR is rendering at. It is saved w
 
 | Setting | Choices | What it changes |
 |---|---|---|
-| Quality | Low, Medium, High, Ultra (Custom once you change one of the four below) | all four below at once |
-| Resolution | Automatic, 100%, 85%, 70%, 50% | Automatic lets TSR pick the resolution that holds the frame rate limit (55–100%); the others fix it |
-| Frame rate limit | 30, 60, 120, none | `t.MaxFPS`, and the frame time Automatic resolution aims for |
+| Detect best settings for this computer | | picks the quality level (below), then keeps adjusting it as you drive; it also runs on the first launch |
+| Quality | Low, Medium, High, Ultra, Cinematic (Custom once you change one of the five below) | all five below at once |
+| Resolution | Automatic, 100%, 85%, 70%, 50% | Automatic lets TSR render whatever share of the screen holds the target frame rate; the others fix it |
+| Target frame rate | 30, 60, 90, 120, 144, 240, Unlimited | what Automatic resolution holds, and the frame rate limit (`t.MaxFPS`); Unlimited holds 60 and limits nothing |
 | VSync | off, on | |
-| Shadows | Low … Ultra | the engine's shadow quality, and the sun's virtual shadow map resolution |
-| Trees and draw distance | Low … Ultra | the engine's foliage and view distance quality; Nanite's triangle size; how many trees are planted (45%, 70%, all, all) and how far they draw (1.2 km, 2.2 km, all the way), as new road is built |
-| Effects | Low … Ultra | the engine's effects, reflections and shading quality (clouds, sky, fog, screen-space reflections), and the volumetric fog's grid |
-| Post-processing | Low … Ultra | the engine's post-processing and anti-aliasing quality |
+| Shadows | Low … Cinematic | the engine's shadow quality, the sun's virtual shadow map resolution and how far its shadows reach (2.6 km at Low, 5.2 km up to High, all the way above) |
+| Trees and draw distance | Low … Cinematic | the engine's foliage and view distance quality; Nanite's triangle size; how many trees are planted (40%, 70%, then all) and how far they draw (1 km, 2.2 km, then all the way), as new road is built |
+| Lighting | Low … Cinematic | global illumination and reflections: the sky light with ambient occlusion and screen-space reflections up to High; Lumen from Ultra (below) |
+| Effects | Low … Cinematic | the engine's effects and shading quality (clouds, sky, fog), and the volumetric fog's grid |
+| Post-processing | Low … Cinematic | the engine's post-processing and anti-aliasing quality |
 
-High is what the game was tuned at. Low and Medium use the engine's Medium and High levels (its Low turns
-the sun's shadows and the clouds off); High and Ultra use Epic, with Ultra adding finer shadows, finer
-Nanite triangles and the denser fog grid. `-shgfx=<0..3>` starts at a given preset, for testing.
+Low and Medium use the engine's Medium and High levels (its Low turns the sun's shadows and the clouds
+off), High and Ultra use Epic, and Cinematic uses Cinematic. Each level has its own range for
+Automatic resolution:
+
+| Level | Automatic resolution | The look |
+|---|---|---|
+| Low | 33–100% of the screen | coarse shadows and trees, fewer trees, a shorter view; for slow graphics cards |
+| Medium | 50–100% | |
+| High | 50–100% | what the game was first tuned at |
+| Ultra | 50–100% | **Lumen**, ray traced in hardware: the light bounces, the forest darkens under its canopy, the cockpit is lit through its windows, and the paint and glass reflect what is around them; finer shadows and the full shadow reach |
+| Cinematic | 60–150% (150% up to 1440p; no more than a 4K frame's pixels) | Ultra, with each reflection's hit lit in full rather than from Lumen's cache, the engine's Cinematic shadows, trees, effects and anti-aliasing, and supersampling when there's time |
+
+Lumen needs hardware ray tracing to see the road and the ground, which are built at runtime and have no
+distance fields. On a graphics card without it, Ultra and Cinematic light the scene as High does (the
+menu says so).
+
+**Detection** times the game's own scene on your computer at each level, from Cinematic down, at a
+fixed 70% resolution for about a second each, and picks the first that could hold the target frame
+rate at 60% of the screen or more (half the screen at 4K, which TSR upscales well), with a tenth of the
+frame to spare. That takes 2–8 seconds behind a dark screen.
+
+Then, as long as you leave the level to it, it keeps checking while you drive, in every chapter and
+mode, every 12 s. Changing the target frame rate or VSync leaves it in charge; changing anything else
+hands the level back to you.
+- **Step down**: when the frame rate falls short with the resolution at its floor.
+- **Step up**: when what the current level costs on this road says the next level would hold the
+  target at 60% of the screen or more. Never within 3 minutes of a step down, so a heavy stretch of
+  forest doesn't send it back and forth.
+
+So the open coast of Chapman's Peak can run at Cinematic and the Blue Ridge forest at Medium or High,
+on the same computer. Tested on this Mac:
+- Chapman's Peak, from High: up to Ultra, then Cinematic, holding 60–66 fps at 62–71% resolution.
+- The Blue Ridge, from Cinematic: down to Ultra, then High within 24 s, holding 66 fps at 57–66%.
+
+The engine's own GPU benchmark (`Scalability::BenchmarkQualityLevels`) can't be used: on Metal every
+one of its tests returns the same time ("likely to be inaccurate").
+
+What detection picks at 60 fps, by how fast the graphics card is next to this Mac's (Apple M6),
+from the costs measured here (the level, and about how much of the screen it renders):
+
+| Speed | 1080p | 1440p | 4K |
+|---|---|---|---|
+| 0.5× | Low, 52% | Low, 39% | Low, 26% |
+| 0.75× | Medium, 63% | Low, 62% | Low, 41% |
+| 1× (this Mac) | High, 68% | Medium, 62% | Low, 52% |
+| 1.5× | Ultra, 64% | High, 72% | Medium, 56% |
+| 2× | Cinematic, 75% | Ultra, 63% | High, 59% |
+| 3× | Cinematic, 106% | Cinematic, 79% | Cinematic, 53% |
+| 4× | Cinematic, 130% | Cinematic, 97% | Cinematic, 65% |
+| 6× | Cinematic, 150% | Cinematic, 125% | Cinematic, 84% |
+| 8× and up | Cinematic, 150% | Cinematic, 148–150% | Cinematic, 99–100% |
+
+These are estimates from the per-level costs measured over a whole drive. On the road, at Automatic
+resolution, each level costs about a tenth more, and the start of a chapter more still. Here, on
+the Blue Ridge, detection picks Medium at about 70%, because High just misses the bar (about 54%
+of the screen at the start). Both hold 60 fps: Medium at 64–66 fps, High at 66 fps and 61%.
+
+Detection was also tested by acting as other speeds. As 0.4×, it picked Low, and on this Mac's real
+GPU the road check raised it to Medium. As 4×, it picked Cinematic, and the road check lowered it to
+Ultra and then High within 25 s, which holds 65 fps.
+
+No other graphics card was tested, and Windows builds can't be made on this Mac. Ray tracing in particular costs relatively less on NVIDIA cards than on Apple's. The road check
+corrects a wrong pick either way. DLSS, FSR and XeSS aren't included (they're plugins); TSR does
+the upscaling.
+
+`-shgfx=<0..4>` starts at a given level and `-shtarget=<fps>` sets the target, for testing.
+`-shdetect` runs detection in a test, `-shgfxauto` starts as if detection had picked the
+`-shgfx` level, `-shdetecttable` logs the table above, and
+`-shgpuscale=<x>` makes detection act as if the GPU were x times as fast. Test runs never save
+settings.
 
 ### Frame rate
 
@@ -496,7 +575,8 @@ The aim is 60 fps at 1080p on this Mac (Apple M6, 12-core GPU). What it took:
 - **TSR history at 100%** (`Config/DefaultScalability.ini`). The Epic anti-aliasing level keeps a 200%
   history, a 4K buffer behind a 1080p image. That saves about 1.5–2 ms.
 - **Dynamic resolution** (`r.DynamicRes.*` in `DefaultEngine.ini`): TSR renders at whatever resolution
-  fits the frame into 16.6 ms, between 55% and native. Quiet stretches get the sharper image.
+  fits the frame into the target frame rate's time, within each level's range (see *Graphics settings*).
+  Quiet stretches get the sharper image.
 - **Volumetric fog**: no conservative-depth pre-pass, and a coarser grid (12 px cells, 96 slices). That
   saves about 2 ms, with no visible change to the fog banks or the headlight beams.
 - **The sun's shadow reach**: the virtual shadow map's clipmap stops at 5 km (level 19) instead of the
@@ -509,7 +589,7 @@ The aim is 60 fps at 1080p on this Mac (Apple M6, 12-core GPU). What it took:
   resolution (`SHAssets::KeepTexturesResident`, a few MB). That costs no frame time and sharpens the
   road and ground in every mode.
 
-Measured at 1920×1080 in the editor's `-game` mode at the High preset, with no frame rate limit (a
+Measured at 1920×1080 in the editor's `-game` mode at the High level, with no frame rate limit (a
 packaged Shipping build is a little faster):
 
 | Mode | Average fps | GPU time per frame | TSR's render resolution | Notes |
@@ -528,7 +608,22 @@ packaged Shipping build is a little faster):
 | Zen drive | 66 | 15.0 ms | 69% | the slowest 2 s: 62 fps |
 | Night trial (`-shautotest`) | 63 | 15.7 ms | 70% | 58 in the opening forest, 44–54 in the crash sequence |
 
-The presets on Going-to-the-Sun: Low 69 fps at 96% resolution, High 65 at 69%, Ultra 53 at 63%.
+The five levels on the Blue Ridge (the densest forest), with Automatic resolution at the 60 fps target,
+measured with `-RenderOffScreen`:
+
+| Level | Average fps | GPU time per frame | TSR's render resolution |
+|---|---|---|---|
+| Low | 69 | 14.3 ms | 98% |
+| Low, 120 fps target | 105 | 7.7 ms | 35% (the CPU's render thread, 9.6 ms a frame, is the limit) |
+| Medium | 66 | 15.0 ms | 77% |
+| High | 66 | 14.9 ms | 61% |
+| Ultra | 47 | 20.5 ms | 50%, its floor |
+| Cinematic | 35 | 27.5 ms | 60%, its floor |
+| Cinematic at a fixed 100% | 23 | 41.7 ms | 100% |
+
+Lumen's look (Ultra and Cinematic) is what this Mac can't hold at 60: it is meant for faster graphics
+cards, which detection gives it to. With the same settings, the night trial averages 64 fps (68%
+resolution; 48–58 in the crash sequence) and Zen drive 66 fps (71%).
 
 Every drive logs a few single frames of up to 0.1 s, as new stretches of road and terrain are built.
 
@@ -677,7 +772,14 @@ lane position and surface, plus streaming stats (road generated, chunks, tiles, 
 
 It then drives the first 1.6 km or so on the autopilot and logs the frame rate, with the car's position
 every 5 s. Add `-shperf` for the drive alone, `-shprofilegpu` for a GPU profile 25 s into it, and
-`-shgfx=<0..3>` to test a quality preset. The tests run without the frame rate limit.
+`-shgfx=<0..4>` to test a quality level. The tests run without the frame rate limit.
+
+`-shstory=<route> -shcartest` photographs the car: twelve looks around the cockpit, four cutaways
+from outside with the body hidden, and four views of the body. It saves `SH_C*` screenshots, then quits.
+
+**Measuring frame rates over Screen Sharing**: while a Screen Sharing session is connected, macOS
+paces windowed apps at the display's refresh rate, so every run reads exactly 60 fps. Add
+`-RenderOffScreen` to the test's arguments for the true frame rate (screenshots still work).
 
 Then it drives 3 km at the road's advisory speed and logs `routetest: frame time` (game, render and GPU
 time per frame, and the dynamic resolution's average) and `routetest: drove` (average fps, worst
@@ -766,9 +868,11 @@ Things that only break in a cooked build:
 - Buildings and road furniture are still primitive shapes.
 - The vegetation meshes are big on disk: the conifer's source asset is about 1.5 GB. Raise
   `FOLIAGE_THINNING` in `Scripts/sh_build_vegetation.py` to make them smaller.
-- Frame rate at 1920×1080 on this Mac, at the High preset: 63–78 fps on average in every mode, by letting
-  the render resolution fall as low as 55% (see *Frame rate* under *Story mode*). The crash sequence dips
-  into the 40s. Ultra doesn't hold 60 in the densest forest.
+- Frame rate at 1920×1080 on this Mac, at the High level: 63–80 fps on average in every mode, by letting
+  the render resolution fall as low as 50% (see *Frame rate* under *Story mode*). The crash sequence dips
+  into the high 40s. Ultra and Cinematic (Lumen) don't hold 60 here; detection picks Medium or High.
+- Graphics detection is tuned on this one Mac. Its choices on other graphics cards are estimates,
+  which the road check corrects within a minute's driving.
 - Zen drive: building happens on the game thread, so a frame that builds a lot (a jump, *Back on
   the road*) stalls briefly. Coarse terrain tiles show small cracks against finer ones on steep rock,
   hidden by skirts. Terrain more than 14 km back along the road loses the road's cut if it is rebuilt.

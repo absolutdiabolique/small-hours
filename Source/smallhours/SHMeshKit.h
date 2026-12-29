@@ -35,6 +35,8 @@ struct FSHMeshKit
 	void Loft(const TArray<FVector2D>& Profile, int32 Slices, TFunctionRef<FTransform(float)> Section, bool bCaps = true);
 	/** Straight extrusion of a profile across Y, from Y0 to Y1. */
 	void Extrude(const TArray<FVector2D>& Profile, float Y0, float Y1);
+	/** A flat slab through four corners (in order around it, roughly planar), Thickness deep, with sharp edges. */
+	void Panel(const FVector& A, const FVector& B, const FVector& C, const FVector& D, float Thickness);
 
 	bool IsEmpty() const { return T.Num() == 0; }
 	/** Creates, attaches and registers the procedural mesh (no collision). */
