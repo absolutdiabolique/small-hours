@@ -45,6 +45,8 @@ class SMALLHOURS_API ASHCarPawn : public APawn
 	GENERATED_BODY()
 
 public:
+	/** A wave breaking over the road: a sheet of water across the windscreen. */
+	void SplashWindscreen();
 	ASHCarPawn();
 
 	virtual void BeginPlay() override;
@@ -208,6 +210,8 @@ private:
 	UPROPERTY(VisibleAnywhere) TObjectPtr<USHEngineSynth> Audio;
 	UPROPERTY(VisibleAnywhere) TObjectPtr<USHSymptoms> Symptoms;
 	UPROPERTY(VisibleAnywhere) TObjectPtr<USHRain> Rain;
+	/** The driver's eyes, in the car's frame: on the left or the right, for the side of the road (BuildCar). */
+	FVector EyePos = FVector(-12.f, -38.f, 117.f);
 	float RoadWet = 0.f;
 	float Glare = 0.f;
 	float Dazzle = 0.f;

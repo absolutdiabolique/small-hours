@@ -109,6 +109,109 @@ ROUTES = {
         max_grade=0.12,
         smooth=3.0,                                 # the eleven hairpins are tight: keep them
     ),
+    "icefields": dict(
+        title="Icefields Parkway",
+        place="Banff and Jasper, Alberta",
+        match='[ref="93"]',
+        bbox=(52.13, -117.26, 52.25, -116.97),
+        start=(52.1721, -117.0413),                 # the foot of the Big Hill, below the Big Bend
+        end=(52.2200, -117.2235),                   # the Columbia Icefield, across the valley from the Athabasca Glacier
+        lead=450.0, tail=450.0,
+        water=[], auto_lakes=True,                  # Sunwapta Lake under the glacier's toe, the tarns on the pass
+        biome="rockies",                            # spruce and fir, willow going gold, grey limestone, fresh snow on the peaks
+        far_half=26000.0,
+        max_grade=0.08,
+        smooth=5.0,
+        places=[{"name": "The Big Bend", "kind": "bend", "lat": 52.1696, "lon": -117.0703},
+                {"name": "Athabasca Glacier", "kind": "glacier", "lat": 52.2085, "lon": -117.2340}],   # its toe
+    ),
+    "blueridge": dict(
+        title="Blue Ridge Parkway",
+        place="Grandfather Mountain, North Carolina",
+        match='[name="Blue Ridge Parkway"]',        # the Parkway has no route number
+        bbox=(36.05, -81.87, 36.15, -81.70),
+        start=(36.1200, -81.7813),                  # Boone Fork, heading south-west round the mountain
+        end=(36.0683, -81.8424),                    # the Grandfather Mountain Overlook
+        lead=450.0, tail=450.0,
+        water=[], auto_lakes=True,
+        biome="appalachian",                        # oak, maple, birch and hickory turning, rhododendron, grey quartzite
+        far_half=26000.0,
+        max_grade=0.08,
+        smooth=5.0,
+        bridge_names=[{"name": "Linn Cove Viaduct", "lat": 36.0934, "lon": -81.8130, "built": 1987}],
+    ),
+    "columbia": dict(
+        title="Historic Columbia River Highway",
+        place="Columbia River Gorge, Oregon",
+        match='[ref="US 30 Historic"]',
+        bbox=(45.52, -122.27, 45.59, -122.10),
+        start=(45.5372, -122.2470),                 # just below Crown Point, before the loop round Vista House
+        end=(45.5785, -122.1170),                   # Multnomah Falls
+        lead=450.0, tail=450.0,
+        water=[{"kind": "lake", "z": 5.0}],          # the Columbia below Bonneville Dam, far below on the left (no lakes up on the benches: auto_lakes takes the Corbett fields for some)
+        biome="cascadia",                           # Douglas fir, cedar and bigleaf maple, moss, ferns, black basalt
+        far_half=24000.0,
+        max_grade=0.10,
+        smooth=4.0,
+        bridge_names=[{"name": "Crown Point Viaduct", "lat": 45.5394, "lon": -122.2447, "built": 1914},
+                      {"name": "Latourell Creek Bridge", "lat": 45.5386, "lon": -122.2193, "built": 1914},
+                      {"name": "Shepperd's Dell Bridge", "lat": 45.5465, "lon": -122.1979, "built": 1914},
+                      {"name": "Bridal Veil Creek Bridge", "lat": 45.5540, "lon": -122.1806, "built": 1914},
+                      {"name": "Wahkeena Creek Bridge", "lat": 45.5754, "lon": -122.1286, "built": 1914},
+                      {"name": "Multnomah Creek Bridge", "lat": 45.5778, "lon": -122.1171, "built": 1914}],
+        places=[{"name": "Vista House", "kind": "landmark", "lat": 45.53957, "lon": -122.24438}],
+    ),
+    "chapmans": dict(
+        title="Chapman's Peak Drive",
+        place="Cape Peninsula, South Africa",
+        match='[ref="M6"]',                         # Chapman's Peak Drive, and Victoria Road and the road on into Noordhoek
+        bbox=(-34.11, 18.33, -34.03, 18.40),
+        start=(-34.0510, 18.3633),                  # out of Hout Bay, climbing onto the cliff
+        end=(-34.0968, 18.3690),                    # down to Noordhoek and its long white beach
+        lead=250.0, tail=400.0,
+        water=[{"kind": "ocean", "z": 0.0}],
+        biome="fynbos",                             # proteas and restios, orange Table Mountain sandstone on granite
+        far_half=24000.0,
+        max_grade=0.10,
+        smooth=4.0,
+    ),
+    "greatocean": dict(
+        title="Great Ocean Road",
+        place="Lorne to Wye River, Victoria",
+        match='[name="Great Ocean Road"]',          # B100, the old soldiers' road round the cliffs of the Otways
+        bbox=(-38.66, 143.86, -38.53, 144.00),
+        start=(-38.5560, 143.9790),                 # over the St George River, out of Lorne
+        end=(-38.6335, 143.8920),                   # Wye River
+        lead=300.0, tail=400.0,
+        water=[{"kind": "ocean", "z": 0.0}],
+        biome="eucalypt",                           # blue gum, messmate and manna gum, tea-tree, yellow-grey sandstone
+        far_half=24000.0,
+        max_grade=0.10,
+        smooth=4.5,
+        skip_places=("Suicide Gully",),             # not a caption for a game about driving tired
+    ),
+    "atlantic": dict(
+        title="Atlanterhavsvegen",
+        place="Averøy and Eide, Norway",
+        match='[ref="64"]',
+        bbox=(62.98, 7.26, 63.03, 7.45),
+        start=(63.0100, 7.4300),                    # past Kårvåg, heading west over the skerries
+        end=(62.9950, 7.2880),                      # Vevang, across the last bridge
+        lead=450.0, tail=450.0,
+        water=[{"kind": "ocean", "z": 0.0}], auto_lakes=True,
+        biome="atlantic",                           # heather, grass and bare grey gneiss, no trees, the open sea
+        far_half=24000.0,
+        max_grade=0.09,
+        min_road_z=2.5,                             # the causeways stand clear of the sea
+        smooth=5.0,
+        # The bridges stand clear of the sea (the elevation data has the water under them): Storseisundet's deck
+        # climbs to 23 m over the sound, the rest a few metres.
+        humps=[{"name": "Storseisundbrua", "rise": 19.0},
+               {"name": "Hulvågbrua", "rise": 6.0}, {"name": "Myrbærholmbrua", "rise": 4.0},
+               {"name": "Storlauvøybrua", "rise": 5.0}, {"name": "Geitøybrua", "rise": 4.0},
+               {"name": "Litllauvøybrua", "rise": 3.0}, {"name": "Klipabrua", "rise": 3.0},
+               {"name": "Straumshaugbrua", "rise": 3.0}],
+    ),
 }
 
 FINE_CELL = 5.0       # m: terrain near the road (Terrarium zoom 15, ~3.8 m pixels)
@@ -182,7 +285,9 @@ def build_path(cfg, rid):
             coord[a] = (ga["lat"], ga["lon"])
             coord[b] = (gb["lat"], gb["lon"])
             info = {"bridge": tags.get("bridge") not in (None, "no"), "name": tags.get("name", ""),
-                    "tunnel": tags.get("tunnel") not in (None, "no") or tags.get("covered") not in (None, "no"),
+                    # A rock-fall gallery (Chapman's Peak) is a roof on columns, open to the sea, not a bore.
+                    "gallery": tags.get("tunnel") == "avalanche_protector",
+                    "tunnel": (tags.get("tunnel") not in (None, "no", "avalanche_protector")) or tags.get("covered") not in (None, "no"),
                     "maxspeed": tags.get("maxspeed", "")}
             adj.setdefault(a, []).append((b, info))
             if not oneway:
@@ -666,6 +771,7 @@ def build(rid):
     idx = np.clip(np.searchsorted(ss, t), 0, len(dinfo) - 1)
     bridge = np.array([dinfo[k]["bridge"] for k in idx], bool)
     tunnel = np.array([dinfo[k].get("tunnel", False) for k in idx], bool) & ~bridge
+    gallery = np.array([dinfo[k].get("gallery", False) for k in idx], bool) & ~bridge & ~tunnel
     names = [dinfo[k]["name"] for k in idx]
     # Start and finish: where the chosen points fall on the resampled road.
     sxy0 = proj.fwd(*cfg["start"])
@@ -752,20 +858,48 @@ def build(rid):
     for (a, b) in bridges + tunnels:  # the deck stays straight
         a0, b0 = max(a - 2, 0), min(b + 2, n - 1)
         z[a0:b0 + 1] = np.linspace(z[a0], z[b0], b0 - a0 + 1)
+    for hp in cfg.get("humps", []):
+        # A bridge that arches clear of the water: ramps at the most the road climbs (8%) up to a rounded crest
+        # over the middle of the span, out onto the causeways either side if the bridge is too short for them.
+        span = next(((a, b) for (a, b) in bridges if any(names[q] == hp["name"] for q in range(a, b + 1))), None)
+        if span is None:
+            log(f"  hump: no bridge named {hp['name']}")
+            continue
+        mid = 0.5 * (t[span[0]] + t[span[1]])
+        ramp = hp.get("grade", 0.08)
+        bump = np.clip(hp["rise"] - ramp * np.abs(t - mid), 0.0, hp["rise"])
+        bump = gauss_smooth(bump, 4.0)
+        z += bump
+        log(f"  hump: {hp['name']} rises {hp['rise']:.0f} m over {t[span[1]] - t[span[0]]:.0f} m of bridge, ramps {2 * hp['rise'] / ramp:.0f} m end to end")
     g = cfg["max_grade"] * STEP
     for k in range(1, n):
         z[k] = np.clip(z[k], z[k - 1] - g, z[k - 1] + g)
     for k in range(n - 2, -1, -1):
         z[k] = np.clip(z[k], z[k + 1] - g, z[k + 1] + g)
+    floor = cfg.get("min_road_z")
+    if floor is not None:
+        # Causeways: the elevation data sags under a narrow embankment between skerries; the road stays dry.
+        low = int((z < floor).sum())
+        z = np.maximum(z, floor)
+        log(f"  road raised to {floor:.1f} m at {low} samples")
     cut = zraw - z
     log(f"  road height {z.min():.1f} .. {z.max():.1f} m; ground minus road: mean {cut.mean():.1f}, rms {np.sqrt((cut ** 2).mean()):.1f} m")
     bridge_list = []
     for (a, b) in bridges:
         road_name = max(set(names), key=names.count)
         nm = next((names[q] for q in range(a, b + 1) if names[q] and names[q] != road_name and "Highway" not in names[q]), "")
+        built = 0
+        for bn in cfg.get("bridge_names", []):
+            bx, by = proj.fwd(bn["lat"], bn["lon"])
+            if float(np.min((rx[a:b + 1] - bx) ** 2 + (ry[a:b + 1] - by) ** 2)) < 120.0 ** 2:
+                nm, built = bn["name"], bn.get("built", 0)
         below = float((z[a:b + 1] - fine_at(rx[a:b + 1], ry[a:b + 1])).max())
-        bridge_list.append({"d0": float(t[a]), "d1": float(t[b]), "name": nm, "height": below})
+        bridge_list.append({"d0": float(t[a]), "d1": float(t[b]), "name": nm, "height": below, **({"built": built} if built else {})})
         log(f"  bridge {nm or '(unnamed)'}: {t[a]:.0f} - {t[b]:.0f} m, {t[b] - t[a]:.0f} m long, {below:.0f} m above the ground")
+    gallery_list = []
+    for (a, b) in spans(gallery):
+        gallery_list.append({"d0": float(t[a]), "d1": float(t[b])})
+        log(f"  gallery: {t[a]:.0f} - {t[b]:.0f} m, {t[b] - t[a]:.0f} m long")
     tunnel_list = []
     for (a, b) in tunnels:
         cover = float((fine_at(rx[a:b + 1], ry[a:b + 1]) - z[a:b + 1]).max())
@@ -776,7 +910,7 @@ def build(rid):
     s_, w_, n_, e_ = cfg["bbox"]
     feats = overpass(
         f'[out:json][timeout:90];('
-        f'nwr[natural~"^(beach|peak|cape|bay|cliff|saddle|waterfall)$"][name]({s_},{w_},{n_},{e_});'
+        f'nwr[natural~"^(beach|peak|cape|bay|cliff|saddle|waterfall|glacier)$"][name]({s_},{w_},{n_},{e_});'
         f'nwr[waterway=waterfall][name]({s_},{w_},{n_},{e_});'
         f'nwr[tourism=viewpoint][name]({s_},{w_},{n_},{e_});'
         f'nwr[man_made=lighthouse]({s_},{w_},{n_},{e_});'
@@ -788,6 +922,8 @@ def build(rid):
     for el in feats["elements"]:
         tg = el.get("tags", {})
         nm = tg.get("name", "")
+        if nm in cfg.get("skip_places", ()):
+            continue
         if el["type"] == "way" and "waterway" in tg:
             # Where does the stream pass under the road?
             g_ = el.get("geometry", [])
@@ -819,7 +955,9 @@ def build(rid):
         kind = tg.get("natural") or tg.get("tourism") or tg.get("man_made") or tg.get("leisure") or tg.get("boundary") or ""
         if tg.get("waterway") == "waterfall":
             kind = "waterfall"
-        limit = 3000.0 if kind in ("lighthouse", "cape", "peak", "bay") else 600.0
+        if any(w in nm for w in ("Path", "Trail", "Route")):
+            continue   # a footpath mapped as the thing it leads to
+        limit = 3000.0 if kind in ("lighthouse", "cape", "peak", "bay", "glacier") else 600.0
         if kind in ("park", "nature_reserve", "protected_area", "waterfall"):
             limit = 1500.0
         if off > limit:
@@ -863,7 +1001,10 @@ def build(rid):
             continue
         ex, ey = ex[inside], ey[inside]
         pts = np.round(np.stack([ex, ey], axis=1).ravel(), 1).tolist()
-        streams.append({"name": el.get("tags", {}).get("name", ""), "river": el.get("tags", {}).get("waterway") == "river", "pts": pts})
+        sname = el.get("tags", {}).get("name", "")
+        if sname in cfg.get("skip_places", ()):
+            sname = ""
+        streams.append({"name": sname, "river": el.get("tags", {}).get("waterway") == "river", "pts": pts})
     log(f"  {len(streams)} streams, {sum(len(s_['pts']) // 2 for s_ in streams)} points")
 
     # --- write
@@ -880,7 +1021,7 @@ def build(rid):
         "step": STEP, "count": int(n), "start": start_d, "finish": finish_d,
         "fine": {"x0": fx0, "y0": fy0, "cell": FINE_CELL, "nx": fnx, "ny": fny, "zmin": fzmin, "zscale": fscale},
         "far": {"x0": ax0, "y0": ay0, "cell": FAR_CELL, "nx": anx, "ny": any_, "zmin": azmin, "zscale": ascale},
-        "water": waters, "biome": cfg["biome"], "bridges": bridge_list, "tunnels": tunnel_list, "features": features,
+        "water": waters, "biome": cfg["biome"], "bridges": bridge_list, "tunnels": tunnel_list, "galleries": gallery_list, "features": features,
         "streams": streams,
         "blobs": {},
         "attribution": "Road and places (c) OpenStreetMap contributors (ODbL). Terrain: AWS Terrain Tiles (USGS 3DEP and others). Land cover: ESA WorldCover 2021 (CC BY 4.0).",

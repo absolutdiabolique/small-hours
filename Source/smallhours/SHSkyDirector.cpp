@@ -344,6 +344,13 @@ void ASHSkyDirector::SetDaylight(float AzimuthDeg, float ElevationDeg, float Gro
 	// do. 1.9 EV suits Big Sur's 18 degree September sun.
 	const float Illum = SunI * FMath::Max(FMath::Sin(E), 0.08f) + 0.5f;
 	DayExposureEV = FMath::Clamp(1.9f - 0.95f * FMath::Log2(Illum / 2.42f), 0.f, 3.f);
+	DayGroundZ = GroundZ;
+	DaySunI = SunI;
+	DaySunSin = FMath::Max(FMath::Sin(E), 0.08f);
+	Sun->SetSpecularScale(1.f);
+	Sun->SetAtmosphereSunDiskColorScale(FLinearColor::White);
+	Atmosphere->SetMieScatteringScale(0.003996f);
+	Atmosphere->SetRayleighScattering(FLinearColor(0.175287f, 0.409607f, 1.f));
 	Sun->SetShadowAmount(1.f);
 	Moon->SetVisibility(false);
 	Moon->SetIntensity(0.f);
@@ -400,6 +407,62 @@ void ASHSkyDirector::SetDaylight(float AzimuthDeg, float ElevationDeg, float Gro
 		FParse::Value(FCommandLine::Get(), TEXT("shtwev="), DayExposureEV);   // testing
 		UE_LOG(LogTemp, Log, TEXT("SmallHours sky: twilight, sun %.1f degrees down, exposure %.2f EV"), -ElevationDeg, DayExposureEV);
 	}
+}
+
+void ASHSkyDirector::SetDayWeather(float InOvercast, float FogAmt, float ValleyFog, float ValleyTopZ)
+{
+	if (!bDayMode) return;
+	const float Ov = FMath::Clamp(InOvercast, 0.f, 1.f);
+	FogAmt = FMath::Clamp(FogAmt, 0.f, 1.f);
+	ValleyFog = FMath::Clamp(ValleyFog, 0.f, 1.f);
+	if (Ov > 0.f)
+	{
+		// A lid of cloud: the sun only brightens the grey; no shadows to speak of, no glints; the sky goes white-grey
+		// (the atmosphere's blue scattering drained, its haze turned up) and the light comes from all of it.
+		const float SunI = DaySunI * (1.f - 0.8f * Ov);
+		Sun->SetIntensity(SunI);
+		Sun->SetShadowAmount(1.f - 0.82f * Ov);
+		Sun->SetSpecularScale(1.f - 0.85f * Ov);
+		Sun->SetAtmosphereSunDiskColorScale(FLinearColor::White * FMath::Pow(1.f - Ov, 3.f));   // no disc through the cloud
+		Sun->SetLightColor(FMath::Lerp(FLinearColor(1.f, 0.96f, 0.90f), FLinearColor(0.86f, 0.9f, 1.f), Ov));
+		Atmosphere->SetRayleighScattering(FMath::Lerp(FLinearColor(0.175287f, 0.409607f, 1.f), FLinearColor(0.42f, 0.45f, 0.5f), 0.85f * Ov));
+		Atmosphere->SetMieScatteringScale(0.003996f * (1.f + 9.f * Ov));
+		Clouds->SetVisibility(false);
+		SkyLight->SetIntensity(1.f + 0.6f * Ov);
+		Fog->SetFogInscatteringColor(FMath::Lerp(FLinearColor(0.32f, 0.40f, 0.52f), FLinearColor(0.36f, 0.38f, 0.41f), Ov));
+		Fog->SetDirectionalInscatteringColor(FLinearColor(0.45f, 0.36f, 0.24f) * 0.4f * (1.f - Ov));
+		Fog->SetFogDensity(0.002f + 0.004f * Ov);
+		Fog->SetFogMaxOpacity(0.6f + 0.25f * Ov);
+		// Expose for the dimmer, flatter light: a fifth of the sun's, plus the bright sky.
+		const float Illum = SunI * DaySunSin + 0.5f + 1.8f * Ov;
+		DayExposureEV = FMath::Clamp(1.9f - 0.95f * FMath::Log2(Illum / 2.42f), 0.f, 3.4f);
+	}
+	if (FogAmt > 0.f)
+	{
+		// Fog on the road: the air thickens to a few hundred metres, pale and lit from everywhere.
+		Fog->SetFogDensity(0.002f + 0.004f * Ov + 0.012f * FogAmt);
+		Fog->SetFogHeightFalloff(0.05f);
+		Fog->SetStartDistance(500.f);
+		Fog->SetFogMaxOpacity(FMath::Max(Fog->FogMaxOpacity, 0.75f + 0.23f * FogAmt));
+		Fog->SetFogInscatteringColor(FMath::Lerp(Fog->FogInscatteringLuminance, FLinearColor(0.5f, 0.52f, 0.55f), FMath::Min(1.f, 2.f * FogAmt)));
+	}
+	if (ValleyFog > 0.f)
+	{
+		// Fog lying in the hollows below the road: dense under its top, thinning fast above it, so the ridges stand
+		// out of a white sea and fade one behind another.
+		FExponentialHeightFogData Valley;
+		Valley.FogDensity = 0.05f * ValleyFog;
+		Valley.FogHeightFalloff = 1.2f;
+		Valley.FogHeightOffset = ValleyTopZ - DayGroundZ;
+		Fog->SetSecondFogData(Valley);
+		Fog->SetFogMaxOpacity(0.97f);
+		Fog->SetFogInscatteringColor(FMath::Lerp(Fog->FogInscatteringLuminance, FLinearColor(0.56f, 0.58f, 0.62f), 0.7f * ValleyFog));
+		Fog->SetDirectionalInscatteringColor(FLinearColor(0.5f, 0.42f, 0.3f));
+		// The white sea below would otherwise light everything from underneath (the sky light captures it).
+		SkyLight->bLowerHemisphereIsBlack = true;
+		SkyLight->SetLowerHemisphereColor(FLinearColor(0.07f, 0.065f, 0.055f));
+	}
+	UE_LOG(LogTemp, Log, TEXT("SmallHours sky: weather overcast %.2f, fog %.2f, valley fog %.2f (top %.0f m), exposure %.2f EV"), Ov, FogAmt, ValleyFog, ValleyTopZ / 100.f, DayExposureEV);
 }
 
 void ASHSkyDirector::UpdateDay(float DeltaSeconds)

@@ -434,6 +434,8 @@ void ASHRoad::BuildBlendField()
 	UE_LOG(LogTemp, Log, TEXT("SmallHours: terrain blend field %dx%d relaxed in %.2fs (last change %.2f cm)"), BlendX, BlendY, FPlatformTime::Seconds() - T0, LastChange);
 }
 
+float ASHRoad::DriveSide = 1.f;
+
 float ASHRoad::FarHeight(float X, float Y) const
 {
 	if (FarX < 2 || FarY < 2) return 0.f;

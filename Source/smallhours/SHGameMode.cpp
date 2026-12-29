@@ -37,6 +37,8 @@
 #include "HAL/IConsoleManager.h"
 #include "Misc/FileHelper.h"
 #include "Misc/Paths.h"
+#include "Kismet/KismetMaterialLibrary.h"
+#include "Materials/MaterialParameterCollection.h"
 
 namespace
 {
@@ -168,6 +170,9 @@ void ASHGameMode::EnsureWorld()
 	{
 		FActorSpawnParameters SP;
 		SP.SpawnCollisionHandlingOverride = ESpawnActorCollisionHandlingMethod::AlwaysSpawn;
+		// Keep right, unless this chapter's country keeps left (the static outlives the last world: set it every time).
+		ASHRoad::DriveSide = (bStory && SHStory::Chapters().IsValidIndex(StoryChapter) && SHStory::Chapters()[StoryChapter].bKeepLeft) ? -1.f : 1.f;
+		if (FParse::Param(FCommandLine::Get(), TEXT("shkeepleft"))) ASHRoad::DriveSide = -1.f;   // testing
 		if (bZen || bStory)
 		{
 			// The Zen and story roads make their own ground as they go: the stage's Landscape stays out of the way.
@@ -179,7 +184,13 @@ void ASHGameMode::EnsureWorld()
 			if (bStory)
 			{
 				ASHRouteRoad* Route = W->SpawnActor<ASHRouteRoad>(FVector::ZeroVector, FRotator::ZeroRotator, SP);
-				Route->RouteId = SHStory::Chapters()[StoryChapter].Route;
+				const FSHChapter& Ch = SHStory::Chapters()[StoryChapter];
+				Route->RouteId = Ch.Route;
+				Route->Autumn = Ch.Autumn;
+				FParse::Value(FCommandLine::Get(), TEXT("shautumn="), Route->Autumn);   // testing
+				Route->AutumnA = Ch.AutumnA;
+				Route->AutumnB = Ch.AutumnB;
+				Route->Storm = Ch.Surf;
 				Road = Route;
 			}
 			else
@@ -544,8 +555,28 @@ void ASHGameMode::SetupStoryWorld()
 	// The sun where it would be over this road on that day at that time.
 	float Az = 0.f, El = 45.f;
 	ASHSkyDirector::SolarPosition(Route->GetOriginLat(), Route->GetOriginLon(), C->DayOfYear, C->LocalHours + C->UtcOffset, Az, El);
-	const float Ground = Route->GetWaterLevel() > -1e8f ? Route->GetWaterLevel() : float(Road->LocationAt(Road->GetStartDistance(), 0.f).Z) - 10000.f;
+	// The haze lies over the water, or else a little under the lowest of the road (it thickens fast below its base).
+	float Lowest = 1e9f;
+	for (float D = Road->GetStartDistance(); D <= Road->GetFinishDistance(); D += 5000.f) Lowest = FMath::Min(Lowest, float(Road->LocationAt(D, 0.f).Z));
+	const float Ground = Route->GetWaterLevel() > -1e8f ? FMath::Min(Route->GetWaterLevel(), Lowest - 1000.f)
+		: FMath::Min(float(Road->LocationAt(Road->GetStartDistance(), 0.f).Z) - 10000.f, Lowest - 5000.f);
 	if (Sky) Sky->SetDaylight(Az, El, Ground, C->Haze, C->bClouds);
+	{
+		// The chapter's weather; -shovercast= -shfog= -shvalley= override it for testing.
+		float Overcast = C->Overcast, FogAmt = C->Fog, Valley = C->ValleyFog;
+		FParse::Value(FCommandLine::Get(), TEXT("shovercast="), Overcast);
+		FParse::Value(FCommandLine::Get(), TEXT("shfog="), FogAmt);
+		FParse::Value(FCommandLine::Get(), TEXT("shvalley="), Valley);
+		if (Sky && (Overcast > 0.f || FogAmt > 0.f || Valley > 0.f)) Sky->SetDayWeather(Overcast, FogAmt, Valley, C->ValleyFogTop * 100.f);
+	}
+	UE_LOG(LogTemp, Log, TEXT("SmallHours story: autumn %.2f"), Route->Autumn);
+	if (C->Rain > 0.f)
+	{
+		// It has been raining a while: the road is soaked and the screen beaded from the start.
+		Rain = C->Rain;
+		RoadWetness = FMath::Min(0.6f, 0.3f + 0.5f * C->Rain);
+		++WeatherSnapCount;
+	}
 	UE_LOG(LogTemp, Log, TEXT("SmallHours story: %s, %s  ·  sun at azimuth %.1f, elevation %.1f (day %d, %.2f h local)"), *C->Number, *C->Title, Az, El, C->DayOfYear, C->LocalHours);
 	Car->SetDaylight(true);
 	Car->SetLightsForced(C->bLights);
@@ -581,8 +612,13 @@ void ASHGameMode::UpdateStory(float RealDt)
 		{
 			if (Q.Distance > B.D0 - 25000.f && Q.Distance < B.D0 && !B.Name.IsEmpty() && B.Name != TEXT("Bridge"))
 			{
-				const bool b1932 = B.Name.Contains(TEXT("Bixby")) || B.Name.Contains(TEXT("Rocky Creek"));
-				Offer(B.Name, FString::Printf(TEXT("%s%.0f ft above the creek"), b1932 ? TEXT("built 1932  ·  ") : TEXT(""), B.Height / 30.48f));
+				const int32 Year = (B.Name.Contains(TEXT("Bixby")) || B.Name.Contains(TEXT("Rocky Creek"))) ? 1932 : B.Built;
+				const FVector Mid = Road->LocationAt(0.5f * (B.D0 + B.D1), 0.f);
+				const bool bSea = Route->WaterLevelAt(Mid.X, Mid.Y) > -1e8f && Route->DataHeight(Mid.X, Mid.Y) < Route->WaterLevelAt(Mid.X, Mid.Y);
+				const FString Year_ = Year > 0 ? FString::Printf(TEXT("built %d  ·  "), Year) : FString();
+				if (bSea) Offer(B.Name, FString::Printf(TEXT("%s%.0f ft long  ·  %.0f ft over the water"), *Year_, (B.D1 - B.D0) / 30.48f, (float(Road->LocationAt(0.5f * (B.D0 + B.D1), 0.f).Z) - Route->WaterLevelAt(Mid.X, Mid.Y)) / 30.48f));
+				else if (B.Name.Contains(TEXT("Viaduct"))) Offer(B.Name, FString::Printf(TEXT("%s%.0f ft long, round the face of the mountain"), *Year_, (B.D1 - B.D0) / 30.48f));
+				else Offer(B.Name, FString::Printf(TEXT("%s%.0f ft above the creek"), *Year_, B.Height / 30.48f));
 			}
 		}
 		for (const FSHRouteTunnel& T : Route->GetTunnels())
@@ -592,6 +628,7 @@ void ASHGameMode::UpdateStory(float RealDt)
 		for (const FSHRoutePlace& P : Route->GetPlaces())
 		{
 			const bool bNear = P.Kind == TEXT("stream") || P.Kind == TEXT("viewpoint") || P.Kind == TEXT("bay") || P.Kind == TEXT("beach")
+				|| P.Kind == TEXT("landmark") || (P.Kind == TEXT("glacier") && P.Offset < 400000.f)
 				|| P.Kind == TEXT("bend") || P.Kind == TEXT("saddle") || P.Kind == TEXT("cliff") || (P.Kind == TEXT("tunnel") && !P.Name.IsEmpty())
 				|| (P.Kind == TEXT("waterfall") && P.Offset < 80000.f)
 				|| (P.Kind == TEXT("cape") && P.Offset < 150000.f) || (P.Kind == TEXT("peak") && P.Name == TEXT("Point Sur"));
@@ -601,6 +638,8 @@ void ASHGameMode::UpdateStory(float RealDt)
 			else if (P.Kind == TEXT("viewpoint")) Sub = TEXT("vista point");
 			else if (P.Kind == TEXT("bay")) Sub = TEXT("on the shore below");
 			else if (P.Kind == TEXT("bend")) Sub = TEXT("hairpin");
+			else if (P.Kind == TEXT("landmark")) Sub = P.Name.Contains(TEXT("Vista House")) ? TEXT("Crown Point  ·  built 1918  ·  733 ft above the river") : TEXT("");
+			else if (P.Kind == TEXT("glacier")) Sub = FString::Printf(TEXT("glacier  ·  %.1f mi off the road"), P.Offset / 160934.f);
 			else if (P.Kind == TEXT("tunnel")) Sub = TEXT("tunnel");
 			else if (P.Kind == TEXT("cliff")) Sub = P.Name.Contains(TEXT("Weeping")) ? TEXT("meltwater on the road") : TEXT("cliff");
 			else if (P.Kind == TEXT("waterfall")) Sub = P.Offset < 20000.f ? TEXT("waterfall") : FString::Printf(TEXT("waterfall  ·  %.1f mi off the road"), P.Offset / 160934.f);
@@ -705,7 +744,7 @@ void ASHGameMode::UpdateRouteTest(float RealDt)
 		return;
 	}
 	if (Phase != ESHPhase::Driving) return;
-	struct FShot { float Distance; float Look; FString Label; };
+	struct FShot { float Distance; float Look; FString Label; float Health = -1.f, Season = -1.f; };
 	static TArray<FShot> Shots;
 	static int32 Index = -1;
 	static float Timer = 0.f;
@@ -724,6 +763,7 @@ void ASHGameMode::UpdateRouteTest(float RealDt)
 		{
 			for (const FSHRouteBridge& B : Route->GetBridges())
 			{
+				if (B.D0 < Road->GetStartDistance() || B.D0 > Road->GetFinishDistance() - 8000.f) continue;   // the run-in and run-out
 				Shots.Add({B.D0 - 9000.f, 0.f, FString::Printf(TEXT("bridge_%.0f"), B.D0 / 100.f)});
 				Shots.Add({B.D0 - 9000.f, 30.f, FString::Printf(TEXT("bridge_%.0f_right"), B.D0 / 100.f)});
 			}
@@ -735,7 +775,7 @@ void ASHGameMode::UpdateRouteTest(float RealDt)
 			for (const FSHRoutePlace& P : Route->GetPlaces())
 			{
 				const bool bShoot = P.Kind == TEXT("viewpoint") || P.Kind == TEXT("bay") || P.Kind == TEXT("bend") || P.Kind == TEXT("cliff")
-					|| P.Kind == TEXT("saddle") || (P.Kind == TEXT("waterfall") && P.Offset < 80000.f);
+					|| P.Kind == TEXT("saddle") || P.Kind == TEXT("landmark") || P.Kind == TEXT("glacier") || (P.Kind == TEXT("waterfall") && P.Offset < 80000.f);
 				if (bShoot && P.Distance > Road->GetStartDistance() && P.Distance < Road->GetFinishDistance() - 8000.f)
 				{
 					Shots.Add({P.Distance, 0.f, FString::Printf(TEXT("%s"), *P.Name.Replace(TEXT(" "), TEXT("")).Left(20))});
@@ -745,7 +785,20 @@ void ASHGameMode::UpdateRouteTest(float RealDt)
 		}
 		Shots.Add({Road->GetFinishDistance() - 6000.f, 0.f, TEXT("finish")});
 		Shots.StableSort([](const FShot& A, const FShot& B) { return A.Distance < B.Distance; });
+		if (FParse::Param(FCommandLine::Get(), TEXT("shleafsweep")))
+		{
+			// The autumn leaves, swept at the start: the tint's strength against the scale of its patches.
+			Shots.Reset();
+			const float At0 = Road->GetStartDistance() + 1500.f;
+			for (const FVector2f TS : {FVector2f(0.f, 1.f), FVector2f(0.6f, 1.f), FVector2f(1.f, 1.f), FVector2f(1.f, 0.1f), FVector2f(1.f, 0.01f),
+				FVector2f(1.f, 0.001f), FVector2f(1.f, 10.f), FVector2f(1.4f, 1.f)})
+			{
+				Shots.Add({At0, 0.f, FString::Printf(TEXT("t%03d_n%g"), int32(TS.X * 100.f), TS.Y), TS.X, TS.Y});
+			}
+		}
 		if (FParse::Param(FCommandLine::Get(), TEXT("shperf"))) Shots.Reset();   // -shperf: just the timed drive
+		int32 MaxShots = 0;
+		if (FParse::Value(FCommandLine::Get(), TEXT("shshots="), MaxShots) && MaxShots < Shots.Num()) Shots.SetNum(FMath::Max(MaxShots, 0));   // the first few
 	}
 	Timer -= RealDt;
 	AutoSpeedCap = DriveStart >= 0.f ? 1e9f : 0.f;
@@ -804,6 +857,10 @@ void ASHGameMode::UpdateRouteTest(float RealDt)
 		return;
 	}
 	const FShot& S = Shots[Index];
+	if (S.Health >= 0.f)
+	{
+		if (ASHRouteRoad* Route = GetRoute()) Route->SetLeafTint(S.Health, S.Season);
+	}
 	const bool bMove = Index == 0 || S.Distance != Shots[Index - 1].Distance;
 	if (bMove) AutoTeleport(S.Distance);
 	HeldLook = S.Look;
@@ -1090,7 +1147,7 @@ TArray<FString> ASHGameMode::GetMenuItems() const
 		for (const FSHChapter& C : SHStory::Chapters())
 		{
 			const float Best = GetStoryBest(C.Route);
-			Items.Add(FString::Printf(TEXT("%s  ·  %s  ·  %s  →  %s%s"), *C.Number, *C.Title, *C.From, *C.To,
+			Items.Add(FString::Printf(TEXT("%s  ·  %s  ·  %s  →  %s  ·  difficulty %d%s"), *C.Number, *C.Title, *C.From, *C.To, C.Difficulty,
 				Best > 0.f ? *FString::Printf(TEXT("   (best %s)"), *SHTime::Duration(Best)) : TEXT("")));
 		}
 		Items.Add(TEXT("Back"));
@@ -1454,11 +1511,22 @@ void ASHGameMode::UpdateWeather(float Dt)
 	{
 		// Story chapters are fine days; but where meltwater pours off a cliff onto the road (the Weeping Wall),
 		// the windscreen gets it and the road is wet for a while after.
+		// Some are wet ones (the chapter's own rain), and on the Atlantic Road the waves break over the causeways.
 		const ASHRouteRoad* Route = GetRoute();
+		const FSHChapter* C = GetChapter();
 		const float Spray = (Route && Car) ? Route->SprayAt(Car->GetRoadInfo().Distance) : 0.f;
+		const float Steady = C ? C->Rain : 0.f;
+		const float Surf = (Route && Car) ? Route->SurfHitAt(Car->GetActorLocation()) : 0.f;
+		if (Surf > 0.35f && SurfCooldown <= 0.f && Car)
+		{
+			Car->SplashWindscreen();
+			SurfCooldown = 2.5f;
+		}
+		SurfCooldown = FMath::Max(0.f, SurfCooldown - Dt);
 		FogAmount = 0.f;
-		Rain = FMath::Max(0.55f * Spray, Rain - Dt * 0.05f);   // tails off, so the wipers clear the last of it
-		RoadWetness = FMath::Max(Spray > 0.f ? 0.5f * Spray : 0.f, RoadWetness - Dt * 0.02f);
+		Rain = FMath::Max3(FMath::Max(Steady, Surf), 0.55f * Spray, Rain - Dt * 0.05f);   // tails off, so the wipers clear the last of it
+		const float WetBase = Steady > 0.f ? FMath::Min(0.6f, 0.3f + 0.5f * Steady) : 0.f;   // wetter than this the asphalt turns into a mirror of the white sky
+		RoadWetness = FMath::Max3(WetBase, Spray > 0.f ? 0.5f * Spray : 0.f, RoadWetness - Dt * 0.02f);
 		SHAssets::SetRoadWetness(RoadWetness);
 		return;
 	}

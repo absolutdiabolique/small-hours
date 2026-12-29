@@ -36,8 +36,8 @@ namespace
 	constexpr float Ratios[] = {3.45f, 2.05f, 1.38f, 1.03f, 0.82f};
 	constexpr float ReverseRatio = 3.3f;
 	constexpr float RideHeight = 75.f;          // root (box centre) above the ground, cm
-	constexpr float DriverY = -38.f;             // left-hand drive: driver sits on the left (keep right)
-	const FVector EyePos(-12.f, DriverY, 117.f);
+	// The driver sits on the left for keeping right (left-hand drive), on the right for keeping left.
+	float DriverY() { return -38.f * ASHRoad::DriveSide; }
 	// Steering: a rack of 15.5:1, 35 deg of front-wheel lock, three turns lock to lock.
 	constexpr float SteeringRatio = 15.5f;
 	constexpr float MaxRoadWheelDeg = 35.f;
@@ -81,7 +81,7 @@ ASHCarPawn::ASHCarPawn()
 
 	HeadPivot = CreateDefaultSubobject<USceneComponent>(TEXT("HeadPivot"));
 	HeadPivot->SetupAttachment(Chassis);
-	HeadPivot->SetRelativeLocation(EyePos);
+	HeadPivot->SetRelativeLocation(EyePos);   // (moved to the driver's side in BeginPlay)
 
 	Camera = CreateDefaultSubobject<UCameraComponent>(TEXT("Camera"));
 	Camera->SetupAttachment(HeadPivot);
@@ -90,7 +90,7 @@ ASHCarPawn::ASHCarPawn()
 
 	WheelPivot = CreateDefaultSubobject<USceneComponent>(TEXT("WheelPivot"));
 	WheelPivot->SetupAttachment(Chassis);
-	WheelPivot->SetRelativeLocation(FVector(40.f, DriverY, 88.f));
+	WheelPivot->SetRelativeLocation(FVector(40.f, -38.f, 88.f));
 	WheelPivot->SetRelativeRotation(FRotator(-24.f, 0.f, 0.f));
 	WheelSpin = CreateDefaultSubobject<USceneComponent>(TEXT("WheelSpin"));
 	WheelSpin->SetupAttachment(WheelPivot);
@@ -132,7 +132,7 @@ ASHCarPawn::ASHCarPawn()
 
 	DashLight = CreateDefaultSubobject<UPointLightComponent>(TEXT("DashLight"));
 	DashLight->SetupAttachment(Chassis);
-	DashLight->SetRelativeLocation(FVector(46.f, DriverY, 86.f));
+	DashLight->SetRelativeLocation(FVector(46.f, -38.f, 86.f));
 	DashLight->SetIntensityUnits(ELightUnits::Candelas);
 	DashLight->SetIntensity(0.04f);
 	DashLight->SetLightColor(FLinearColor(1.f, 0.65f, 0.35f));
@@ -199,6 +199,11 @@ UTextRenderComponent* ASHCarPawn::Label(USceneComponent* Parent, const FVector& 
 
 void ASHCarPawn::BuildCar()
 {
+	// Left- or right-hand drive, for the side of the road this world keeps to.
+	EyePos = FVector(-12.f, DriverY(), 117.f);
+	HeadPivot->SetRelativeLocation(EyePos);
+	WheelPivot->SetRelativeLocation(FVector(40.f, DriverY(), 88.f));
+	DashLight->SetRelativeLocation(FVector(46.f, DriverY(), 86.f));
 	BuildCockpit();
 	BuildExterior();
 
@@ -268,6 +273,8 @@ void ASHCarPawn::BuildCockpit()
 	UMaterialInterface* NeedleMat = SHAssets::Emissive(this, FLinearColor(1.0f, 0.2f, 0.04f) * 3.f);
 
 	FSHMeshKit KVinyl, KPlastic, KCloth, KSeat, KChrome, KGlass;
+	const float DriverY = ::DriverY();
+	const float Side = ASHRoad::DriveSide;   // +1 left-hand drive
 	auto Finish = [&](FSHMeshKit& K, USceneComponent* Parent, UMaterialInterface* M, bool bShadow = true)
 	{
 		if (UPrimitiveComponent* P = K.Make(this, Parent, M, bShadow)) InteriorParts.Add(P);
@@ -284,7 +291,7 @@ void ASHCarPawn::BuildCockpit()
 	// The hood over the instruments, curving down into the dash top at its ends.
 	const TArray<FVector2D> Hood = {{55.4f, 105.6f}, {57.f, 107.5f}, {61.f, 108.7f}, {66.f, 108.5f}, {71.f, 106.6f}, {74.5f, 102.5f}, {76.f, 96.f},
 		{74.f, 96.f}, {72.6f, 102.f}, {70.f, 105.f}, {65.5f, 106.7f}, {61.f, 106.9f}, {57.6f, 105.9f}, {56.3f, 104.9f}};
-	KVinyl.Loft(Hood, 20, [](float T)
+	KVinyl.Loft(Hood, 20, [DriverY](float T)
 	{
 		const float U = 2.f * T - 1.f;
 		const float S = 0.3f + 0.7f * FMath::Sqrt(FMath::Max(0.f, 1.f - FMath::Pow(FMath::Abs(U), 9.f)));
@@ -333,8 +340,8 @@ void ASHCarPawn::BuildCockpit()
 	KCloth.RoundedBox(FVector(-45.f, 0.f, 145.f), FVector(82.f, 76.f, 2.5f), 2.f);
 	// Rear-view mirror on a stalk from the header rail, angled towards the driver.
 	KPlastic.Beam(FVector(35.f, 0.f, 140.f), FVector(31.5f, 0.f, 133.f), 0.7f, 0.7f, 0.6f);
-	KPlastic.RoundedBox(FVector(31.f, 0.f, 130.6f), FVector(2.2f, 12.f, 3.6f), 1.8f, FRotator(0.f, -9.f, 0.f));
-	KGlass.RoundedBox(FVector(28.75f, -0.3f, 130.6f), FVector(0.15f, 11.f, 2.9f), 0.12f, FRotator(0.f, -9.f, 0.f), 1);
+	KPlastic.RoundedBox(FVector(31.f, 0.f, 130.6f), FVector(2.2f, 12.f, 3.6f), 1.8f, FRotator(0.f, -9.f * Side, 0.f));   // turned to the driver
+	KGlass.RoundedBox(FVector(28.75f, -0.3f * Side, 130.6f), FVector(0.15f, 11.f, 2.9f), 0.12f, FRotator(0.f, -9.f * Side, 0.f), 1);
 
 	// --- doors: card, armrest, sill capping, pull handle, window winder; door mirrors outside
 	for (float S : {-1.f, 1.f})
@@ -352,9 +359,9 @@ void ASHCarPawn::BuildCockpit()
 	}
 
 	// --- passenger seat (seen looking round), cushion, backrest and head restraint
-	KSeat.RoundedBox(FVector(-42.f, 38.f, 52.f), FVector(25.f, 24.f, 6.f), 5.f, FRotator(4.f, 0, 0));
-	KSeat.RoundedBox(FVector(-73.f, 38.f, 86.f), FVector(6.5f, 24.f, 30.f), 5.f, FRotator(14.f, 0, 0));
-	KSeat.RoundedBox(FVector(-81.f, 38.f, 124.f), FVector(5.f, 13.f, 8.f), 4.f, FRotator(14.f, 0, 0));
+	KSeat.RoundedBox(FVector(-42.f, -DriverY, 52.f), FVector(25.f, 24.f, 6.f), 5.f, FRotator(4.f, 0, 0));      // the passenger seat
+	KSeat.RoundedBox(FVector(-73.f, -DriverY, 86.f), FVector(6.5f, 24.f, 30.f), 5.f, FRotator(14.f, 0, 0));
+	KSeat.RoundedBox(FVector(-81.f, -DriverY, 124.f), FVector(5.f, 13.f, 8.f), 4.f, FRotator(14.f, 0, 0));
 
 	// --- the wipers move: USHRain builds them
 	Rain->Build(Chassis, Plastic, EyePos);
@@ -1512,6 +1519,11 @@ void ASHCarPawn::CycleWipers()
 }
 
 // Weather on the car: drops on the screen, the wipers, rain in the beams, a wet road.
+void ASHCarPawn::SplashWindscreen()
+{
+	if (Rain) Rain->Prefill(1.f);
+}
+
 void ASHCarPawn::UpdateRain(float Dt)
 {
 	ASHGameMode* Mode = GM();
@@ -1532,7 +1544,9 @@ void ASHCarPawn::UpdateRain(float Dt)
 	F.LocalVelocity = FVector(FVector2D::DotProduct(Velocity, Fwd), FVector2D::DotProduct(Velocity, Right), 0.f) * 100.f;
 	F.BeamLight = Beam * (bHighBeam ? 1.25f : 1.f);
 	F.bHighBeam = bHighBeam;
-	F.GlassLight = 0.12f + 0.88f * Beam * (bHighBeam ? 1.3f : 1.f) + (Mode ? 2.f * Mode->GetDaylight() : 0.f) + 2.5f * Glare;   // oncoming lamps light up every drop
+	// At night the headlights' spill lights up every drop (and oncoming lamps more); by day the drops only catch the sky.
+	const float Day = Mode ? Mode->GetDaylight() : 0.f;
+	F.GlassLight = 0.12f + 0.88f * Beam * (bHighBeam ? 1.3f : 1.f) * (1.f - Day) + 1.1f * Day + 2.5f * Glare;
 	F.bStreaks = !bCrashing;
 	F.bPowered = !bResting && !bCrashImpacted;
 	Rain->Update(F);

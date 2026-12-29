@@ -287,6 +287,7 @@ private:
 	int32 WeatherSnapCount = 0;
 	bool bWeatherSnapPending = true;
 	float ForcedRain = -1.f;
+	float SurfCooldown = 0.f;
 	float ForcedFog = -1.f;
 	float FogAmount = 0.f;
 	float FogTarget() const;

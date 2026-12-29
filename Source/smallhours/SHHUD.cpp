@@ -307,7 +307,7 @@ void ASHHUD::DrawIntro(ASHGameMode* GM)
 	const float Pulse = 0.55f + 0.45f * FMath::Sin(GetWorld()->GetRealTimeSeconds() * 2.5f);
 	DrawCentered(TEXT("press  Enter  to start"), H * 0.80f, Med, 1.2f * S, Warm * FLinearColor(1, 1, 1, Pulse));
 	DrawCentered(TEXT("Z  (gamepad Y)   Zen drive  ·  an endless generated mountain road, no clock, no fatigue"), H * 0.86f, Med, 0.95f * S, WarmDim);
-	DrawCentered(TEXT("S  (gamepad X)   Story  ·  real roads by day: Highway 1 at Big Sur, the east shore of Lake Tahoe"), H * 0.90f, Med, 0.95f * S, WarmDim);
+	DrawCentered(FString::Printf(TEXT("S  (gamepad X)   Story  ·  %d real roads, from Big Sur to the Great Ocean Road"), SHStory::Chapters().Num()), H * 0.90f, Med, 0.95f * S, WarmDim);
 }
 
 void ASHHUD::DrawDebug(ASHGameMode* GM)

@@ -7,8 +7,8 @@ to *TC3 The Pass*. It follows the §17 prototype plan: one rest stop, cockpit ca
 microsleeps / tunnel vision / darkness, naps, coffee, checkpoints and resets, and the guaranteed-crash
 sequence. On top of that: body symptoms and perception slips as fatigue grows, rain and fog banks,
 sparse oncoming traffic and a broken-down car, a car radio, the ghost of your best run, an
-endless Zen drive on procedural roads, and a daytime story mode on two real roads (Big Sur's coast
-highway and Lake Tahoe's east shore) built from public map, elevation and land-cover data.
+endless Zen drive on procedural roads, and a story mode on eleven real roads, from Big Sur's coast
+highway to Australia's Great Ocean Road, built from public map, elevation and land-cover data.
 
 The environment uses the engine's own systems:
 - **Terrain**: a real **Landscape** in the map `/Game/Maps/NightRoad`, 8.7 × 3.1 km at 2 m per vertex,
@@ -310,21 +310,29 @@ Or start straight into it with `-shzen`:
 ## Story mode: real roads by day
 
 Press **S** on the title screen (gamepad **X**) for the chapter list. Or start straight into a chapter
-with `-shstory=<route>` (`bigsur`, `tahoe`, `hogback`, `gtts`, `trollstigen`):
+with `-shstory=<route>` (`bigsur`, `tahoe`, `hogback`, `gtts`, `trollstigen`, `icefields`, `blueridge`,
+`columbia`, `atlantic`, `chapmans`, `greatocean`):
 
 ```bash
 "/Users/Shared/Epic Games/UE_5.9/Engine/Binaries/Mac/UnrealEditor.app/Contents/MacOS/UnrealEditor" "$PWD/smallhours.uproject" -game -windowed -ResX=1600 -ResY=900 -shstory=bigsur
 ```
 
-Each chapter is a daytime drive along a real stretch of road, built from public geographic data:
+Each chapter is a drive along a real stretch of road, built from public geographic data. Each has a
+difficulty from 1 (wide, gentle, forgiving) to 10, shown in the chapter list:
 
-| Chapter | Road | From → to | Length | When |
-|---|---|---|---|---|
-| One · *The Coast Road* | CA 1, the Cabrillo Highway, Big Sur | Rocky Point → the terrace below Point Sur | 7.7 mi | 20 September, 5:36 pm |
-| Two · *The East Shore* | NV SR 28, Lake Tahoe | just south of Incline Village → above Secret Harbor | 5.5 mi | 14 July, 10:15 am |
-| Three · *The Hogback* | Utah SR 12, Grand Staircase-Escalante | Lookout Escalante → Haymaker Bench | 6.9 mi | 17 October, 4:54 pm |
-| Four · *Going-to-the-Sun* | Going-to-the-Sun Road, Glacier National Park | McDonald valley → Logan Pass | 8.8 mi | 18 July, 8:36 am |
-| Five · *Trollstigen* | Fv63, Isterdalen, Norway | the valley floor → the top of the Troll's Ladder | 6.1 mi | 21 June, 1:15 am |
+| Chapter | Road | From → to | Length | When | Difficulty |
+|---|---|---|---|---|---|
+| One · *The Coast Road* | CA 1, the Cabrillo Highway, Big Sur | Rocky Point → the terrace below Point Sur | 7.7 mi | 20 September, 5:36 pm | 3 |
+| Two · *The East Shore* | NV SR 28, Lake Tahoe | just south of Incline Village → above Secret Harbor | 5.5 mi | 14 July, 10:15 am | 2 |
+| Three · *The Hogback* | Utah SR 12, Grand Staircase-Escalante | Lookout Escalante → Haymaker Bench | 6.9 mi | 17 October, 4:54 pm | 4 |
+| Four · *Going-to-the-Sun* | Going-to-the-Sun Road, Glacier National Park | McDonald valley → Logan Pass | 8.8 mi | 18 July, 8:36 am | 4 |
+| Five · *Trollstigen* | Fv63, Isterdalen, Norway | the valley floor → the top of the Troll's Ladder | 6.1 mi | 21 June, 1:15 am | 6 |
+| Six · *The Icefields Parkway* | Highway 93, Banff and Jasper, Alberta | the Big Hill → the Columbia Icefield | 11.1 mi | 19 September, 10:24 am | 1 |
+| Seven · *The Blue Ridge* | Blue Ridge Parkway, North Carolina | Boone Fork → Grandfather Mountain, over the Linn Cove Viaduct | 7.4 mi | 18 October, 8:36 am | 2 |
+| Eight · *The Waterfall Highway* | the Historic Columbia River Highway, Oregon | Crown Point → Multnomah Falls | 8.6 mi | 10 November, 1:30 pm, rain | 2 |
+| Nine · *The Atlantic Road* | Atlanterhavsvegen (Fv64), Averøy, Norway | Kårvåg → Vevang | 5.8 mi | 17 October, 3:15 pm, a gale | 3 |
+| Ten · *Chapman's Peak* | Chapman's Peak Drive (M6), Cape Peninsula, South Africa | Hout Bay → Noordhoek | 5.4 mi | 15 March, 6:06 pm, keep left | 3 |
+| Eleven · *The Great Ocean Road* | B100, Victoria, Australia | Lorne → Wye River | 8.8 mi | 21 December, 9:30 am, keep left | 3 |
 
 Each road has its own country:
 - **The Hogback**: banded cream and orange sandstone, pinyon and juniper, cottonwoods along the
@@ -337,6 +345,33 @@ Each road has its own country:
 - **Trollstigen**: birch, lush grass and grey gneiss, eleven stacked hairpins and Stigfossen falling
   beside them. It is the midsummer night: the sun is four degrees under the northern horizon, so the land
   is lit by the sky alone, shadowless and blue-grey, and the headlights are on (faint against the sky).
+- **The Icefields Parkway**: spruce and fir, gold willow flats, fresh snow on the peaks above 2,450 m,
+  glacial turquoise lakes. The easiest road in the game: wide, open and gently graded.
+- **The Blue Ridge**: the hardwoods at peak colour, red, orange and gold, with dark evergreens through
+  them, and green rhododendron underneath; grey stone walls; the night's fog still lying in the valleys.
+- **The Waterfall Highway**: steady rain under a low grey sky, dark basalt, moss, and Douglas fir with
+  yellowing maples. Vista House stands on Crown Point (octagonal sandstone, a copper dome), and the
+  Crown Point Viaduct carries the road round the cliff below it.
+- **The Atlantic Road**: bare gneiss skerries, heather and grass, no trees, and a storm. The sea is
+  rough and white-capped, waves break against the causeways and throw spray across the road and the
+  windscreen, and Storseisundbrua climbs high over the sound as a box-girder cantilever.
+- **Chapman's Peak**: grey-green fynbos and restio on granite boulders under orange sandstone cliffs,
+  the cold blue Atlantic below on the right, and the concrete rock-fall galleries, open to the sea on
+  columns. A clear evening, with the sun going down over the ocean.
+- **The Great Ocean Road**: blue-grey gum forest on the slopes of the Otways, tea-tree on the cliff
+  tops, yellow-grey sandstone and the Southern Ocean close on the left. Creek bridges every few miles.
+
+**Keep left**: South Africa and Australia drive on the left. In those two chapters the car is
+right-hand drive (the seat, the wheel, the instruments and the mirror are mirrored, and the gauges still
+read the right way round), the lanes and the oncoming traffic swap sides, and the road markings are the
+country's own: a white centre line, and in South Africa yellow edge lines. `-shkeepleft` forces it on
+any road, for testing.
+
+**Weather and season**: each chapter has its own sky. Columbia is rain under full overcast; the Atlantic
+Road is a gale (driving rain, a rough sea, breaking waves); the Blue Ridge has fog lying in the valleys
+below the road. Autumn colour is a tint on the broadleaf trees and shrubs (`MI_SH_LeafAutumn`): gold at
+Icefields, red and orange on the Blue Ridge, yellow in the Gorge; the same tint makes the gum leaves
+blue-grey and the fynbos olive.
 
 - **What's real**:
   - the road's line and its grades;
@@ -348,14 +383,17 @@ Each road has its own country:
   - the creeks, vista points, coves and headlands, which are named as you pass them;
   - the Pacific, the fjord and the lakes at their real levels, each lake at its own (the builder finds the
     flat water in the land cover and the elevation data);
-  - tunnels (the West Side Tunnel) and the cliffs the road runs along (the Weeping Wall).
+  - tunnels (the West Side Tunnel), rock-fall galleries (Chapman's Peak), and the cliffs the road runs
+    along (the Weeping Wall);
+  - the year each named bridge was built, shown in its caption.
 
   The sun stands where it really would over that road at that date and time (NOAA's solar position
   formulas): low in the west over the sea at Big Sur, high in the east at Tahoe. The camera's exposure
   follows the sun's strength.
 - **What's made up**: the trees and shrubs (the vegetation meshes, placed by land-cover class), the lake
   bed (the elevation data stops at the water, so its depth is shaped from the distance to shore), the
-  Point Sur light station (a simple stand-in), the tunnel portals, the snow (from the height, the way the
+  Point Sur light station and Vista House (simple stand-ins), the bridges' and galleries' shapes, the
+  breaking waves, the tunnel portals, the snow (from the height, the way the
   ground faces and noise, plus the land cover's snow and ice), and the road furniture.
 - **The rules**: as in Zen drive, there's no fatigue, no fuel use and no crashing, and **R** puts you
   back on the road. The headlights are off (**L** for the main beam). The chapter ends at the finish
@@ -391,7 +429,14 @@ python3 -m venv /tmp/geo && /tmp/geo/bin/pip install numpy pillow
   water in the land cover, each at its own level, with its bed carved from the distance to shore.
   Holes in the elevation data (Norway's tiles have some) are filled from their neighbours.
 - **Adding a route**: add an entry to `ROUTES` (highway ref or tag match, bounding box, start and end
-  points, water, biome: `coast`, `sierra`, `desert`, `glacier` or `fjord`) and a chapter in `SHStory.h`.
+  points, water, biome: `coast`, `sierra`, `desert`, `glacier`, `fjord`, `rockies`, `appalachian`,
+  `cascadia`, `atlantic`, `fynbos` or `eucalypt`) and a chapter in `SHStory.h` (with `bKeepLeft` for a
+  keep-left country). Optional settings:
+  - `humps`: raise a named bridge's deck clear of the water (the elevation data has the sea under it);
+  - `bridge_names`: name and date unnamed bridges by position;
+  - `places`: add places the map lacks (Vista House, the Athabasca Glacier);
+  - `min_road_z`: keep the road above a height (the Atlantic Road's causeways stand clear of the sea);
+  - `skip_places`: names not to show as captions.
 
 The ground, stone and water materials (`M_SH_Terrain`, `M_SH_Stone`, `M_SH_Water`) come from
 `Scripts/sh_build_route_materials.py`; run it like the other build scripts (step 6 of *Rebuilding the
@@ -474,6 +519,12 @@ packaged Shipping build is a little faster):
 | Story: the Hogback | 78 | 12.7 ms | 100% | the same; measured before the shadow reach change |
 | Story: Going-to-the-Sun | 65 | 15.3 ms | 69% | the same; the heaviest forest |
 | Story: Trollstigen | 67 | 14.8 ms | 94% | the same; measured before the shadow reach change |
+| Story: the Icefields Parkway | 67 | 14.9 ms | 77% | the same |
+| Story: the Blue Ridge | 66 | 15.0 ms | 61% | the same; dense hardwood forest |
+| Story: the Waterfall Highway | 63 | 15.9 ms | 64% | the same, in the rain |
+| Story: the Atlantic Road | 80 | 12.3 ms | 100% | the same, in the gale; almost no trees |
+| Story: Chapman's Peak | 80 | 12.4 ms | 100% | the same; low scrub |
+| Story: the Great Ocean Road | 66 | 15.0 ms | 81% | the same |
 | Zen drive | 66 | 15.0 ms | 69% | the slowest 2 s: 62 fps |
 | Night trial (`-shautotest`) | 63 | 15.7 ms | 70% | 58 in the opening forest, 44–54 in the crash sequence |
 

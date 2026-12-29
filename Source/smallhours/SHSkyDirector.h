@@ -38,6 +38,11 @@ public:
 	 * and the cloud layer sit at the right altitude; Haze 0 clear .. 1 thick (sea haze on the coast).
 	 */
 	void SetDaylight(float AzimuthDeg, float ElevationDeg, float GroundZ, float Haze, bool bClouds);
+	/**
+	 * Story mode weather by day, after SetDaylight (each 0..1): cloud cover that greys the sky and takes away the
+	 * sun's shadows; fog on the road; fog lying in the valleys, its top at ValleyTopZ (cm). Updates the exposure.
+	 */
+	void SetDayWeather(float Overcast, float Fog, float ValleyFog, float ValleyTopZ);
 	bool IsDaylight() const { return bDayMode; }
 	/** Day mode: the camera exposure (EV bias) that suits this sun: a high summer sun lights the ground about
 	 *  twice as brightly as a late-afternoon one. */
@@ -74,5 +79,6 @@ private:
 	// the sky light, the haze's colour, and the exposure. Tuned by screenshots at Trollstigen.
 	float TwilightSkyBoost = 1.f, TwilightSkyLight = 1.f, TwilightFog = 0.05f, TwilightEV = 4.6f;
 	int32 DayCaptures = 0;
+	float DayGroundZ = 0.f, DaySunI = 5.f, DaySunSin = 0.5f;
 	void UpdateDay(float DeltaSeconds);
 };

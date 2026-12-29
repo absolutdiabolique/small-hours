@@ -62,9 +62,10 @@ public:
 	virtual void Tick(float DeltaSeconds) override;
 
 	// Lane geometry (cm)
-	/** Which side traffic keeps to: +1 = right (left-hand-drive car), -1 = left. The lay-by, red reflectors
-	 *  and roadside furniture are on this side. */
-	static constexpr float DriveSide = 1.f;
+	/** Which side traffic keeps to: +1 = right (left-hand-drive car), -1 = left (right-hand drive: South Africa,
+	 *  Australia). The lay-by, red reflectors and roadside furniture are on this side. The game mode sets it for
+	 *  each world before the road and the car are made. */
+	static float DriveSide;
 	static constexpr float LaneWidth = 340.f;     // centre line to edge line
 	static constexpr float AsphaltHalf = 360.f;
 	static constexpr float RumbleOuter = 395.f;

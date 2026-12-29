@@ -35,6 +35,13 @@ struct FSHRouteBridge
 	FString Name;
 	float D0 = 0.f, D1 = 0.f;   // along the road (cm)
 	float Height = 0.f;         // deck above the lowest ground under it (cm)
+	int32 Built = 0;            // year, if known
+};
+
+/** A rock-fall gallery: a concrete roof over the road on columns, open on the downhill side. */
+struct FSHRouteGallery
+{
+	float D0 = 0.f, D1 = 0.f;   // along the road (cm)
 };
 
 struct FSHRouteTunnel
@@ -50,7 +57,14 @@ enum class ESHBiome : uint8
 	Sierra,    // Tahoe: granite, Jeffrey pine, manzanita
 	Desert,    // the Escalante canyons: Navajo sandstone, pinyon and juniper, cottonwoods by the water
 	Glacier,   // Glacier National Park: cedar and hemlock, subalpine fir, meadows, red and green argillite, snow
-	Fjord      // Isterdalen: birch, lush grass, grey gneiss, snow on the plateau
+	Fjord,     // Isterdalen: birch, lush grass, grey gneiss, snow on the plateau
+	Rockies,   // the Icefields Parkway: spruce and fir, willow flats, grey limestone in beds, glaciers, fresh snow
+	Appalachian,   // the Blue Ridge: oak, maple, hickory and birch, rhododendron, grey quartzite, stone walls
+	Cascadia,  // the Columbia Gorge: Douglas fir, cedar, bigleaf maple, moss and fern, black basalt
+	Atlantic,  // the Atlantic Road: heather and grass on bare gneiss skerries, the open sea
+	Fynbos,    // Chapman's Peak: protea and restio scrub, milkwoods, orange sandstone on grey granite, white sand
+	Eucalypt,  // the Great Ocean Road: blue-grey gum forest, tea-tree, yellow-grey sandstone, golden sand
+	Count
 };
 
 UCLASS()
@@ -63,6 +77,16 @@ public:
 
 	/** Content/Routes/<RouteId>.shroute. Set before Build. */
 	FString RouteId = TEXT("bigsur");
+	/** Set before Build: the leaves' autumn colours (when Autumn > 0), and how rough the sea is (0 calm .. 1 a gale). */
+	float Autumn = 0.f;
+	FLinearColor AutumnA = FLinearColor(0.34f, 0.23f, 0.f), AutumnB = FLinearColor(0.69f, 0.18f, 0.f);
+	float Storm = 0.f;
+	float LeafTiling = 0.01f;
+	/** The autumn leaves' tint, 0..1, and the scale of its patches (testing: the route test sweeps them). */
+	void SetLeafTint(float Amount, float Tiling);
+	/** 0..1: a breaking wave is throwing water over the road at the car's position (the Atlantic Road in a gale). */
+	float SurfHitAt(const FVector& Pos) const;
+	virtual void Tick(float DeltaSeconds) override;
 
 	virtual void Build() override;
 	virtual float GetStartDistance() const override { return StartD; }
@@ -83,9 +107,12 @@ public:
 	float WaterLevelAt(double X, double Y) const;
 	bool IsCoast() const { return Biome == ESHBiome::Coast; }
 	ESHBiome GetBiome() const { return Biome; }
+	const TArray<FSHRouteGallery>& GetGalleries() const { return Galleries; }
 	const TArray<FSHRouteTunnel>& GetTunnels() const { return Tunnels; }
 	/** 0..1: water pouring onto the road here (the Weeping Wall). */
 	float SprayAt(float Distance) const;
+	/** Built in which year, for a named bridge (0 if not known). */
+	int32 BridgeBuilt(const FSHRouteBridge& B) const { return B.Built; }
 
 	/** Height (cm) of the elevation data alone (no road cut), anywhere on the map. */
 	float DataHeight(double X, double Y) const;
@@ -115,6 +142,21 @@ private:
 	void BuildLandmarks();
 	/** Waterfalls and cascades where the mapped streams drop steeply; water running down the Weeping Wall. */
 	void BuildFalls();
+	/** Vista House on Crown Point. */
+	void BuildVistaHouse(const FSHRoutePlace& P);
+	/** Waves that break over the low causeways in a gale (Storm > 0). */
+	void BuildBreakers();
+	struct FBreaker
+	{
+		FVector Pos = FVector::ZeroVector;   // where the wave hits the rocks (cm)
+		FVector2D Toward = FVector2D::ZeroVector;   // from the sea towards the road
+		float RoadDist = 0.f;                // along the road (cm)
+		float Period = 9.f, Phase = 0.f, Size = 1.f;
+		UProceduralMeshComponent* Mesh = nullptr;   // also held in Fixed
+		float Burst = 0.f;                   // 0..1: how high the water is thrown now
+	};
+	TArray<FBreaker> Breakers;
+	float BreakerClock = 0.f;
 	/** A material from M_SH_Stone (colour times a lichen-spotted stone pattern), or a flat one if it is missing. */
 	UMaterialInterface* Stone(const FLinearColor& Color, float Detail, float Layers, float Scale, float Roughness, float Metallic);
 
@@ -130,7 +172,7 @@ private:
 	float SnowAt(double X, double Y, float Z, const FVector& Normal, uint8 Cover) const;
 	/** Place one tree/shrub/rock by the land cover at X, Y. Returns false if nothing grows there. */
 	struct FDress;
-	void PlantAt(FDress& D, double X, double Y, float RoadDist, float GroundZ, float Slope, uint8 Cover, FRandomStream& R, bool bNearRoad);
+	void PlantAt(FDress& D, double X, double Y, float RoadDist, float GroundZ, float Slope, uint8 Cover, FRandomStream& R, bool bNearRoad, float RoadZ = 1e9f);
 
 	// Grids (heights quantized to uint16: Z = ZMin + q * ZScale metres)
 	struct FGrid
@@ -152,6 +194,8 @@ private:
 	TArray<FSHRoutePlace> Places;
 	TArray<FSHRouteBridge> Bridges;
 	TArray<FSHRouteTunnel> Tunnels;
+	TArray<FSHRouteGallery> Galleries;
+	void BuildGalleries();
 	TArray<FWaterBody> Waters;
 	struct FStream { FString Name; bool bRiver = false; TArray<FVector2D> Pts; };
 	TArray<FStream> Streams;
@@ -168,5 +212,7 @@ private:
 	UPROPERTY() TObjectPtr<UMaterialInterface> RockMat;
 	UPROPERTY() TObjectPtr<UMaterialInterface> TunnelMat;
 	UPROPERTY() TObjectPtr<UMaterialInterface> FallsMat;
+	UPROPERTY() TObjectPtr<UMaterialInterface> LeafMat;        // the broadleaf trees' and shrubs' foliage, in its autumn colours
+	UPROPERTY() TObjectPtr<UMaterialInterface> EvergreenMat;   // the conifers' needles, which keep their colour
 	UPROPERTY() TArray<TObjectPtr<UPrimitiveComponent>> Fixed;   // bridges, barriers, landmarks
 };
